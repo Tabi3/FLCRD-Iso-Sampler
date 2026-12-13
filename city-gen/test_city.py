@@ -11,7 +11,7 @@ def mask(k):return np.array(Image.open(f'sample/{k}_mask.png'))>0
 tests=w.validate()
 assert not tests['errors'] and tests['walk_components']==1
 assert len(json.load(open('sample/scene.json')))==len(w.entities)+1
-for k in ('road','water','protected','building','deck_ramp','regional_train'):
+for k in ('road','water','protected','building','deck_ramp','regional_train','express'):
     assert not (mask(k)&mask('support')).any(),k
 for k in ('lot','building','upper_building'):
     assert not (mask(k)&mask('deck_ramp')).any(),k
@@ -32,6 +32,43 @@ for f in w.select():
     if f['kind']=='deck':
         assert any(q['kind']== 'lift' and q['surface']==f['surface'] for q in w.select())
         assert any(q['kind']=='deck_ramp' and q['surface']==f['surface'] for q in w.select())
+# Geometric screens, not structural analysis. All tall pads must sit on
+# bearing buildings. A slab may span a street but cannot extend arbitrarily.
+def footprint(f):
+    return Polygon([p[:2] for p in f['points']])
+
+sites={f['site'] for f in w.select() if f['kind']=='deck'}
+assert len(sites)==3
+for site in sites:
+    slabs=[f for f in w.select() if f['kind']=='deck' and f['site']==site]
+    assert len(set(f['elevation'] for f in slabs))==2
+    wings=[f for f in w.select() if f['kind']=='support' and f['site']==site]
+    deck=union_all([footprint(f) for f in slabs])
+    bearing=union_all([footprint(f) for f in wings])
+    assert bearing.area/deck.area>=w.config.min_bearing
+    assert bearing.buffer(w.config.max_reach).covers(deck)
+    for wing in wings:
+        assert any(footprint(f).buffer(.001).covers(footprint(wing)) and
+                   abs(f['elevation']-f['thickness']-wing['roof'])<.001 for f in slabs)
+for f in w.select():
+    if f['kind']=='building' and f['surface']:
+        wing=w.entities[f['foundation']]
+        assert footprint(wing).covers(footprint(f))
+        assert abs(f['points'][0][2]-wing['roof']-2)<.001
+assert not (mask('upper_street') & mask('upper_building')).any()
+assert not (mask('support') & ~mask('deck')).any()
+gallery=mask('express') & mask('deck')
+assert gallery.any()
+assert (a['deck'][gallery]-a['express'][gallery]>=8.9).all()
+segments=sorted([f for f in w.select() if f['kind']=='express'],key=lambda f:f['id'])
+assert {'gallery','surface','viaduct','tunnel'}<={f['structure'] for f in segments}
+assert w.route(segments[0]['points'][0],segments[-1]['points'][-1],'train')
+assert segments[0]['points'][0][2]<w.z(*segments[0]['points'][0][:2])
+plots=[f for f in w.select() if f['kind']=='plot' and not f['surface']]
+inner=[f for f in plots if f['core_distance']<.4]
+outer=[f for f in plots if f['core_distance']>=.8]
+assert np.mean([p['occupied'] for p in inner])>np.mean([p['occupied'] for p in outer])
+assert np.median([footprint(f).area for f in outer])>np.median([footprint(f).area for f in inner])
 b=World.load('sample/sample.citydb')
 for x in (3,4):w.generate_tile(x,4)
 for x in (4,3):b.generate_tile(x,4)

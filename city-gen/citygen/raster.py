@@ -22,9 +22,9 @@ def render(w,folder,n=1536):
     base=resize(w.base)
     def pixel(p):return (round(p[0]/m-.5),round(n-.5-p[1]/m))
     def blank():return Image.new('I',(n,n))
-    images={k:blank() for k in ['plot','cell','park','forest','stadium','arena','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
+    images={k:blank() for k in ['bent','vacant','express','plot','cell','park','forest','stadium','arena','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
     pens={k:ImageDraw.Draw(v) for k,v in images.items()}
-    heights={k:np.zeros_like(z) for k in ['deck','upper_street','deck_ramp','metro_a','metro_b','tram','regional_train','sewer','support','building','upper_building','road','lot']}
+    heights={k:np.zeros_like(z) for k in ['express','deck','upper_street','deck_ramp','metro_a','metro_b','tram','regional_train','sewer','support','building','upper_building','road','lot']}
     # Exact longitudinal projection per segment inside the width of each curve.
     def segment(k,p,q,width):
         x,y,h=p
@@ -49,7 +49,9 @@ def render(w,folder,n=1536):
         code=1
         if k=='plot':
             if f['surface']:k='lot'
-            else:code=int(f['id'][5:])
+            else:
+                code=int(f['id'][5:])
+                if not f.get('occupied', True):pens['vacant'].polygon(xy,1)
         if k=='building' and f['surface']:k='upper_building'
         if k=='cell':
             code=int(f['id'][5:])+1
@@ -64,11 +66,17 @@ def render(w,folder,n=1536):
             pens[k].polygon(xy,code)
             for hole in f.get('holes',[]):pens[k].polygon([pixel(p) for p in hole],0)
             if k in heights:
-                # Each upper site has its own elevation.
+                # Restrict the height write to this polygon, including rotated steps.
                 xs,ys=zip(*xy)
                 sl=np.s_[max(0,min(ys)):max(ys)+1,max(0,min(xs)):max(xs)+1]
-                heights[k][sl]=pts[0][2]+f['height']
-        elif k in ('support','lift','station','shaft'):
+                if k in ('deck','support','lot','building','upper_building'):
+                    y0,x0=sl[0].start,sl[1].start
+                    local=Image.new('1',(sl[1].stop-x0,sl[0].stop-y0))
+                    ImageDraw.Draw(local).polygon([(a-x0,b-y0) for a,b in xy],1)
+                    heights[k][sl][np.asarray(local)]=pts[0][2]+f['height']
+                else:
+                    heights[k][sl]=pts[0][2]+f['height']
+        elif k in ('bent','support','lift','station','shaft'):
             x,y=xy[1 if k=='lift' else 0]
             r=max(1,round(f['width']*.5/m))
             pens[k].ellipse((x-r,y-r,x+r,y+r),fill=1)
@@ -86,7 +94,7 @@ def render(w,folder,n=1536):
     masks={k:v>0 for k,v in arrays.items()}
     z[masks['protected']]=base[masks['protected']]
     masks['bridge']=masks['road']&masks['water']
-    for k in ('road','deck_ramp','tram','metro_a','metro_b','sewer','regional_train','upper_street'):
+    for k in ('express','road','deck_ramp','tram','metro_a','metro_b','sewer','regional_train','upper_street'):
         # Fill individual line join pixels beyond the sampled segment stroke.
         gap=(heights[k]==0)&masks[k]
         if gap.any() and np.any(heights[k]):
@@ -106,7 +114,7 @@ def render(w,folder,n=1536):
         Image.fromarray(np.rint((np.nan_to_num(v,nan=lo)-lo)*65535/(hi-lo)).astype('uint16')).save(root/(k+'_height.png'))
     np.savez_compressed(root/'layers.npz',**values)
     meta=dict(seed=w.config.seed,size_m=s,pixels=n,m_per_pixel=m,z_min=lo,z_max=hi,deck_percent=round(100*masks['deck'].mean(),3),
-        site_elevations_m={i:f['elevation'] for i,f in sites.items()},areas_m2={k:round(float(a.sum())*m*m,1) for k,a in masks.items()})
+        terrace_elevations_m={f['id']:f['elevation'] for f in w.select() if f['kind']=='deck'},areas_m2={k:round(float(a.sum())*m*m,1) for k,a in masks.items()})
     (root/'map.json').write_text(json.dumps(meta,indent=2))
     dy,dx=np.gradient(z,m)
     relief=np.clip(1+2*dx+2*dy,.6,1.3)
@@ -124,6 +132,9 @@ def render(w,folder,n=1536):
     for k,c in [('forest','447f64'),('park','8db769'),('protected','285f55'),('water','27759b'),('road','455361'),('major','25394a'),('alley','747269'),('bridge','dedac5'),('stadium','b25849'),('arena','b25849')]:coat(area,k,c)
     area[masks['forest']|masks['protected']]*=relief[masks['forest']|masks['protected'],None]
     def image(a):return Image.fromarray(np.clip(a,0,255).astype('uint8'))
+    coat(area,'vacant','c2c7a4')
+    coat(area,'building','c08a60')
+    coat(area,'support','935740')
     image(area).save(root/'ground.png')
     overlay=area.copy()
     overlay*=1-.38*nd.gaussian_filter(nd.shift(masks['deck'].astype('f'),(10,6)),4)[:,:,None]
@@ -136,7 +147,7 @@ def render(w,folder,n=1536):
             pen.ellipse((x-6,y-6,x+6,y+6),fill='#ffffff',outline='#123646',width=2)
     overall.save(root/'overview.png')
     sub=area*.19+np.array([9,22,32])
-    for k,c in [('sewer','7ee6c3'),('metro_a','feb776'),('metro_b','c590fc'),('regional_train','f1557d'),('tram','e8db5b')]:
+    for k,c in [('sewer','7ee6c3'),('metro_a','feb776'),('metro_b','c590fc'),('regional_train','f1557d'),('tram','e8db5b'),('express','57dcff')]:
         sub[nd.maximum_filter(masks[k],size=3)]=rgb(c)
     coat(sub,'station','fffbea')
     image(sub).save(root/'transit.png')

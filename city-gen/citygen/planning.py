@@ -5,8 +5,8 @@ from shapely.ops import polygonize
 from shapely.affinity import rotate
 from .terrain import prepare,HUBS,NAMES,AREAS
 from .topology import cells
-from .networks import transit
-from .platforms import platforms
+from .networks import transit, viaducts
+from .platforms import platforms, core_distance
 
 def parts(g):
     if g.is_empty:return
@@ -22,6 +22,10 @@ def plan(w):
     s=c.size_m
     if c.layout not in ('quad','voronoi','hybrid') or not 5<=c.cells<=20 or not 0<=c.distortion<=.4 or not 0<=c.grading<=1 or c.block<35 or s<1500:
         raise ValueError('Check layout, cells 5–20, distortion 0–.4, grading 0–1, block >=35 m, size >=1500 m')
+    if not (0<=c.fringe_vacancy<=1 and 0<=c.core_x<=1 and 0<=c.core_y<=1
+            and 0<=c.core_falloff<=25 and 0<c.min_bearing<=1 and c.max_reach>0
+            and c.fringe_lot_scale>=1 and c.sites>=0 and c.terraces in (0,1)):
+        raise ValueError("Invalid core, terrace, occupancy or support settings")
     prepare(w)
     rng=random.Random(c.seed)
     for kind,shape in [('water',w.water),('protected',w.reserve),('forest',w.forest)]:
@@ -122,12 +126,22 @@ def plan(w):
     transit(w,None,None)
     forbidden=union_all([avoid,*piersafe]+[LineString([p[:2] for p in f['points']]).buffer(8) for f in w.select() if f['kind']=='regional_train'])
     platforms(w,mesh,forbidden)
-    obstructions=union_all([Point(f['points'][0]).buffer(5) if f['kind']=='support' else LineString(f['points']).buffer(7) for f in w.select() if f['kind'] in ('support','deck_ramp')])
+    reserved=[]
+    for f in w.select():
+        if f['kind']=='deck':
+            reserved.append(Polygon(f['points']).buffer(3))
+        elif f['kind'] in ('deck_ramp','express','regional_train'):
+            reserved.append(LineString(f['points']).buffer(9))
+    viaducts(w,union_all([avoid,*piersafe]+[Polygon(f['points']) for f in w.select() if f['kind']=='deck']))
+    obstructions=union_all(reserved)
+    vacancies=random.Random(f'vacant/{c.seed}')
     count=0
     def split(p,d,depth=0):
         nonlocal count
         if p.geom_type!='Polygon' or p.area<150 or p.interiors:return
-        if p.area>AREAS[d]*rng.uniform(1.3,1.66) and depth<9:
+        distance=core_distance(c,*p.centroid.coords[0])
+        scale=1+(c.fringe_lot_scale-1)*distance**1.6
+        if p.area>AREAS[d]*scale*rng.uniform(1.3,1.66) and depth<9:
             a,b,A,B=p.bounds
             side=list(p.minimum_rotated_rectangle.exterior.coords)
             u,v=max(zip(side,side[1:]),key=lambda pair:math.dist(*pair))
@@ -142,7 +156,8 @@ def plan(w):
                 return
         if p.area>20000:return
         count+=1
-        polygon(w,'plot:'+str(count),'plot',p,district=d,surface=0)
+        polygon(w,'plot:'+str(count),'plot',p,district=d,surface=0,core_distance=distance,
+                occupied=vacancies.random()>=c.fringe_vacancy*distance**1.65)
     obstacles=union_all([w.sensitive.buffer(7),w.forest,obstructions,rings])
     venues=['stadium','arena']
     for i,face in enumerate(sorted(polygonize(roads),key=lambda g:-g.area)):

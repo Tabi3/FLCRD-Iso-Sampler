@@ -2,6 +2,10 @@
 
 Generate multilayer streets, elevated districts, terrain, transit and raster layers from a seed. Run the commands below from the `city-gen` directory. The generated maps, SQLite database and Blender scene are reproducible locally.
 
+![Station district with terraces and rail profile](docs/oblique.webp)
+
+[Ground plan, support footprints and section](docs/atlas.webp)
+
 ## Rebuild
 
 Python 3.11 or 3.12, Shapely with GEOS 3.12 or newer, and Blender 4.3 for the optional scene. Use a fresh folder when changing settings.
@@ -15,7 +19,15 @@ Python 3.11 or 3.12, Shapely with GEOS 3.12 or newer, and Blender 4.3 for the op
     python region.py
     python stress.py
 
-The test checks the generated seed 42 result. The sheet scripts are designed for the default three-site example. oblique.py assumes site 1 exists. Its camera is centered on that site and projects deck plan areas at its datum. The A–B section uses actual raster heights and projects piers within 10 m of the section. Vertical scale is exaggerated in both. The view is illustrative and building interiors are omitted.
+The regression test checks the seed 42 default. The report scripts use the first accepted site. The section samples the raster across its rail axis. The oblique view draws local volumes from the same world, with a vertically exaggerated rail profile below. The buildings and rail passage are schematic.
+
+## Building-supported districts
+
+The planner samples district centers and ranks them with a seeded weighted draw. The weights fall exponentially with distance from the core and decrease on uneven terrain. The planner rejects sensitive areas, large elevation swings and sites without access. Each accepted footprint reserves the land below before ordinary parcels are created.
+
+Two rows of buildings support the lower and upper slabs. Their footprints exclude street corridors and the central rail passage. A site needs bearing footprints on both sides, minimum plan coverage, and a maximum plan distance to a bearing footprint. Upper buildings fit inside these footprints after reserving upper roads. Selected towers share a foundation ID and vertical access with a building below. Shorter independent buildings can fit under the deck. A tower's floor count describes the part above its slab.
+
+The first complex also hosts a continuous express alignment with a tunnel, a short surface station, a climb through the station gallery and a viaduct. The planner favors the wetter approach for the viaduct. Track endpoints are joined in the train graph. Station access uses the walk graph. The profile is interpolated between control heights, so check actual terrain clearances and crossings for other seeds.
 
 ## Tuning examples
 
@@ -26,7 +38,11 @@ The test checks the generated seed 42 result. The sheet scripts are designed for
     python region.py --central-share .50 --coverage .88 --merge-distance 3500 --out outer
 
 - --size-m sets the local square in metres, --block sets approximate local road pitch. The design was tested at 3000 m. --cells controls the number of planning sites per side. --poles requests disjoint edge rotations. Each changes up to four degrees. --distortion controls site jitter. --alleys sets service road probability in suitable blocks.
-- --sites caps local raised districts at six. --max-city-levels 1 disables decks. Each site is an independent elevation above a local high point. Increasing the site count does not stack complete floors. --deck-scale changes horizontal extent. --deck-height sets nominal minimum rise before local adjustment. Use scales around 0.8–1.1 and heights around 16–26 m. Sites without an acceptable ramp or footprint can be skipped.
+- `--sites` caps the number of complexes. Set it to zero or use `--max-city-levels 1` to disable them. `--terraces 0` or `--max-city-levels 2` uses one flat slab per site. Otherwise a second slab steps up 3.5–6 m according to the local relief.
+- `--deck-height 20` sets the lower surface above median local ground in metres (16–36). `--deck-scale 1` scales horizontal dimensions (0.65–1.6). Sites without enough bearing area, clear access or suitable land can be skipped.
+- `--min-bearing .38` is the minimum fraction of plan area occupied by supporting buildings. `--max-reach 36` limits how far any point of the deck can be from those footprints, in metres. These are visual geometry filters. They cannot determine safe spans, loads or tower height.
+- `--core-x .52 --core-y .51` sets the local density center as fractions of map size from the southwest. `--core-falloff 6` controls site selection bias. `--earthworks 5` scales raised and lowered neighborhoods in metres. Water and protected land limit the changes.
+- `--fringe-lot-scale 2.4` scales district plot targets toward the edge. `--fringe-vacancy .65` sets maximum vacancy probability. The `occupied` flag records eligibility before tile generation. An eligible plot may still be too small to build. The vacancy mask includes unused plots.
 - --grading controls the strength of leveling from 0 to 1. --relief controls the noise amplitude. --mask accepts a north-up grayscale PNG with protected pixels at 128 and above. Keep the mask available for terrain regeneration. --water-level controls flooding. An artificial channel is also cut. Some projects need additional grade and bank checks.
 - Seven POI locations, district names and target plot areas are editable in citygen/terrain.py. District grading strengths are in prepare(). Plot sizes are approximate. The building generator samples a few tiles around the middle and populates upper pads. Additional tiles can be generated with the Python API.
 - region.py is an independent overview. --size is in metres. --centers accepts a JSON array of normalized [east,north] pairs. It uses the nearest eligible point for poor sites. Teal shows cores, lavender outer cities, ochre intermediate towns, gold radial links and mint lateral connections. The region does not embed the detailed demo. Its simplified street textures and routes are planning aids.
@@ -44,8 +60,8 @@ The local model uses metres from the southwest corner, +X east, +Y north. PNGs a
 In Blender Geometry Nodes use Non-Color for height, mask and ID textures. Sample the matching white occupancy mask separately. With normalized 16-bit height H use Z = z_min + H * (z_max - z_min). Use nearest filtering near boundaries, especially for masks and IDs. Integer labels in plot_ids, cell_ids and deck_ids use zero outside. A terrain pixel can also contain a road, deck, upper street, building roof, and underground tunnel. Sample each separately.
 
 - base and terrain are continuous heights. cut_fill is signed modified minus original, including excavation. Protected mask pixels preserve the base. Water gives the water plane.
-- road includes alleys and bridge roads. major, alley, oneway and bridge select subsets. Above it deck gives slab top, support gives pier top, lot gives raised plot elevation, deck_ramp and upper_street give road elevations. Use terrain for pier bases. building and upper_building are roof levels for the selected buildings.
-- metro_a and metro_b keep independent rail elevations. tram and regional_train follow track heights. sewer combines passages, collector and branches. Shafts, lifts and stations have masks. For multiple heights within a category, vertical shafts or room connectivity, read the 3D model.
+- road includes alleys and bridge roads. major, alley, oneway and bridge select subsets. Above it deck gives slab top, support gives the roof of a bearing building, lot gives raised plot elevation, deck_ramp and upper_street give road elevations. The bent mask marks simpler transport bridge supports. building and upper_building are roof levels for the selected buildings.
+- metro_a and metro_b keep independent rail elevations. tram, regional_train and express follow track heights. sewer combines passages, collector and branches. Shafts, lifts and stations have masks. For multiple heights within a category, vertical shafts or room connectivity, read the 3D model.
 
 ## Python and Blender
 
@@ -63,6 +79,6 @@ Collections group curves, strips, platforms, terrain and buildings. Toggle overl
 
 ## Validation and limits
 
-The output of `python test_city.py` gives the example counts and maximum ramp grade. test_city.py checks connected walking, routes from room centers to entrances, tile-order consistency, actual raster support and ramp exclusions, mask alignment, original protected heights and the fit area. stress.py builds five other seed/layout combinations. Results for other settings can vary.
+The output of `python test_city.py` gives the example counts and maximum ramp grade. test_city.py checks connected walking, routes from room centers to entrances, tile-order consistency, actual raster support and ramp exclusions, mask alignment, original protected heights and the fit area. stress.py checks five other seed/layout combinations, single slabs and no decks. Results for other settings can vary.
 
-This is a procedural planning model. It does not certify structural loads, every 3D conflict, sight lines, flood flow, parcel frontage or vehicles turning onto ramps. Stations and sports venues are simplified sites. Sewer linings and interiors are schematic. Single-category height maps retain a single surface per pixel. Curves remain the geometry source. Network connections are graph links and may lack physically modeled doors, shafts or sidewalks. Regional and detailed generators are independent. On-demand development is local, and full world streaming and automatic cross-scale reconciliation remain future work.
+This is a procedural planning model. It does not model foundations or load paths, or certify structural loads, every 3D conflict, sight lines, flood flow, parcel frontage or vehicles turning onto ramps. Stations and sports venues are simplified sites. Sewer linings and interiors are schematic. Single-category height maps retain a single surface per pixel. Curves remain the geometry source. Network connections are graph links and may lack physically modeled doors, shafts or sidewalks. Regional and detailed generators are independent. On-demand development is local, and full world streaming and automatic cross-scale reconciliation remain future work.

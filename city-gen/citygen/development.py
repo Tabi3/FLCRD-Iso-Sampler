@@ -2,6 +2,7 @@ import math,random
 from shapely import Polygon,maximum_inscribed_circle
 
 def build(w,f,inside):
+    if not f.get('occupied',True):return
     idx=f['id'][5:]
     key='building:'+idx
     poly=Polygon([p[:2] for p in f['points']])
@@ -9,6 +10,9 @@ def build(w,f,inside):
     center,e=maximum_inscribed_circle(poly,tolerance=.2).coords
     x,y=center
     h=min(22,.65*math.dist(center,e))
+    if 'pad_center' in f:
+        x,y=f['pad_center']
+        h=min(22,.65*f['radius'])
     if h<3.3:return
     level=f['surface']
     z=f['points'][0][2] if level else w.z(x,y)
@@ -22,9 +26,14 @@ def build(w,f,inside):
     def p(a,b,j=0):return (x+a,y+b*sign,z+3.5*j)
     def rect(a,b,c,d,j=0):return [p(a,b,j),p(c,b,j),p(c,d,j),p(a,d,j)]
     floors=random.Random(f'{w.config.seed}/{idx}').randint(1,w.config.floors)
+    floors=f.get('tower_floors',floors)
     if key not in w.entities:
-        w.add(key,'building',rect(-h,-h,h,h),polygon=True,height=3.5*floors,surface=level,entrance=p(0,h),floors=floors)
+        w.add(key,'building',rect(-h,-h,h,h),polygon=True,height=3.5*floors,surface=level,entrance=p(0,h),floors=floors,
+              foundation=f.get('foundation',''),role=f.get('role','ground'))
         w.add(key+'/entry','entrance',[anchor,p(0,h)],'walk',1.5)
+    if f.get('role')=='through':
+        # The podium lift continues into the upper building's ground lobby.
+        w.add(key+'/lobby','corridor',[p(0,0),p(0,h)],'walk',1.8,foundation=f['foundation'])
     if inside:
         w.entities[key]['detailed']=True
         for j in range(floors):

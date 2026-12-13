@@ -48,6 +48,12 @@ def prepare(w):
         levels+=np.median(base[d<.08])*strength
     grade=fade*c.grading*np.minimum(1,weights)
     terrain=ground+(levels/np.maximum(weights,1e-8)-ground)*grade
+    # Blend a lowered central basin and raised shoulders into the graded city.
+    # Fade earthworks at water, steep ground and user protection boundaries.
+    cx,cy=c.core_x,c.core_y
+    works=(hill(cx+.18,cy+.1,.145,.18)+.72*hill(cx-.13,cy-.2,.14,.13)
+           -hill(cx,cy,.135,.12)-.6*hill(cx+.22,cy-.14,.15,.105))
+    terrain+=fade*np.maximum(c.earthworks*works,c.water_level+1-terrain)
     w.base=base
     w.terrain=np.where(preserve,base,terrain)
     w.water=outlines(wet,s)

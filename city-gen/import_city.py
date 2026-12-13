@@ -16,7 +16,7 @@ def mesh(name,pts,faces,k):
     obj=bpy.data.objects.new(name,data)
     link(obj,k)
     return obj
-colors.update(deck='188383',water='266891',terrain='aeb9a4',upper_street='ffcd78')
+colors.update(support='aa694a',express='2da9d0',riser='116067',deck='188383',water='266891',terrain='aeb9a4',upper_street='ffcd78')
 for f in json.load(open(args[0])):
     k=f['kind']
     name=f['id']
@@ -35,9 +35,13 @@ for f in json.load(open(args[0])):
             faces.append(list(range(n,n*2)))
             faces.extend([[i,i+n,(i+1)%n+n,(i+1)%n] for i in range(n)])
         obj=mesh(name,pts,faces,k)
+        if k=='plot' and not f.get('occupied',True):obj.color=(.34,.42,.24,1)
         if k=='cell':obj.hide_viewport=True; obj.hide_render=True
         if f.get('detailed'):obj.display_type='WIRE'
-        if k=='deck':obj.modifiers.new('Deck slab','SOLIDIFY').thickness=1
+        if k=='deck':
+            solid=obj.modifiers.new('Deck slab','SOLIDIFY')
+            solid.thickness=f.get('thickness',2)
+            solid.offset=-1 if obj.data.polygons[0].normal.z>0 else 1
         if k=='room':
             for i in range(4):
                 a,b=Vector(pts[i]),Vector(pts[(i+1)%4])
@@ -52,14 +56,16 @@ for f in json.load(open(args[0])):
     else:
         data=bpy.data.curves.new(name,'CURVE')
         data.dimensions='3D'
-        data.bevel_depth=f['width']/2 if k=='support' else min(1.3,f['width']/2)
-        if k in ('road','deck_ramp','upper_street'):
+        data.bevel_depth=f['width']/2 if k in ('support','bent') else min(1.3,f['width']/2)
+        if k in ('road','deck_ramp','upper_street','express'):
             ribbon=[]
             for j,p in enumerate(pts):
                 d=Vector(pts[min(j+1,n-1)])-Vector(pts[max(j-1,0)])
                 side=Vector((d.y,-d.x,0)).normalized()*f['width']/2
                 ribbon.extend([Vector(p)-side,Vector(p)+side])
-            mesh(name+'/surface',ribbon,[(i,i+1,i+3,i+2) for i in range(0,2*n-2,2)],k)
+            strip=mesh(name+'/surface',ribbon,[(i,i+1,i+3,i+2) for i in range(0,2*n-2,2)],k)
+            if k in ('deck_ramp','express'):
+                strip.modifiers.new('Deck beam','SOLIDIFY').thickness=1
             data.bevel_depth=.1
         data.bevel_resolution=0
         spline=data.splines.new('BEZIER')

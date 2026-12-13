@@ -47,3 +47,59 @@ def transit(w,grid,n):
             w.add(f'shaft:{j}','shaft',[b,foot],'walk',2)
             w.add(f'access:{j}','access_tunnel',[foot,q],'walk',3)
             w.add(f'pipe:{j}','feeder',[(q[0],q[1]-80,q[2]+1),q],width=.6)
+
+
+def cross_city_train(w,xy,ends,half,z,site):
+    """One continuous track, with a level station inside a reserved gallery."""
+    import numpy as np
+    from shapely import LineString
+    rail_z=z-9
+    def ease(u):
+        t=min(1,max(0,u))
+        return t*t*(3-2*t)
+    west,east=ends
+    # Prefer a viaduct over open water, with the tunnel portal on the dry side.
+    if LineString([xy(-west,0),xy(-half,0)]).intersection(w.water).length > LineString([xy(east,0),xy(half,0)]).intersection(w.water).length:
+        original=xy
+        xy=lambda u,v:original(-u,v)
+        west,east=east,west
+    # Match the local terrain at the at-grade stop, then climb to the gallery.
+    stop=-(west+half)/2
+    ground=w.z(*xy(stop,0))
+    buried=min(ground-14,w.z(*xy(-west,0))-10)
+    spans=[(-west,stop-45,buried,ground,'tunnel'),
+           (stop-45,stop,ground,ground,'surface'),(stop,stop+45,ground,ground,'surface'),
+           (stop+45,-half,ground,rail_z,'approach'),
+           (-half,0,rail_z,rail_z,'gallery'),(0,half,rail_z,rail_z,'gallery'),
+           (half,east,rail_z,max(rail_z,w.z(*xy(east,0))+14),'viaduct')]
+    path=[]
+    for i,(a,b,h1,h2,kind) in enumerate(spans):
+        pts=[(*xy(u,0),h1+(h2-h1)*ease((u-a)/(b-a))) for u in np.linspace(a,b,int((b-a)/8)+2)]
+        w.add('express:'+str(i),'express',pts,'train',6,structure=kind,site=site)
+        path+=pts
+    for k,p in enumerate([w.entities['express:2']['points'][0],w.entities['express:5']['points'][0]]):
+        w.add(f'interchange:{k}','station',[p],width=10,site=site)
+        node=min(w.graph(),key=lambda q:math.dist(q,p))
+        if k:node=w.entities[f'upper:{site}:1']['points'][-1]
+        w.add(f'concourse:{k}','station_access',[p,node],'walk',2)
+    return LineString(path)
+
+
+def viaducts(w, forbidden):
+    """Place short bridge bents where raised approaches clear ground traffic."""
+    from shapely import LineString, Point
+    import numpy as np
+
+    routes=[f for f in w.select() if f['kind'] in ('express','deck_ramp','regional_train')]
+    for route in routes:
+        line=LineString(route['points'])
+        distance=0
+        for i,d in enumerate(np.arange(9,line.length-6,4)):
+            if d-distance<26:continue
+            x,y,z=line.interpolate(d).coords[0]
+            ground=w.z(x,y)
+            if z-ground<5 or forbidden.distance(Point(x,y))<3:
+                continue
+            w.add(f"bent:{route['id']}:{i}",'bent',[(x,y,ground),(x,y,z-1)],
+                  width=3.5,host=route['id'])
+            distance=d

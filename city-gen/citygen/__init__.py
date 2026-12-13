@@ -19,7 +19,16 @@ class WorldConfig:
     poles:int=3
     cells:int=7
     grading:float=.86
-    deck_height:float=18
+    deck_height:float=20
+    core_x:float=.52
+    core_y:float=.51
+    core_falloff:float=6.0
+    min_bearing:float=.38
+    max_reach:float=36
+    terraces:int=1
+    fringe_vacancy:float=.65
+    fringe_lot_scale:float=2.4
+    earthworks:float=5
     deck_scale:float=1.0
     sites:int=3
     mask:str=""

@@ -11,8 +11,7 @@ m=s/n
 def get(k):return Image.open(root/(k+'.png')).convert('RGB')
 def mask(k):return np.asarray(Image.open(root/(k+'_mask.png')))>0
 deck=mask('deck')
-piers=mask('support')
-z=np.load(root/'layers.npz')
+z=dict(np.load(root/'layers.npz'))
 ground=z['terrain']
 slab=z['deck']
 fig=Image.new('RGB',(1800,1680),'#112531')
@@ -24,21 +23,26 @@ def legend(x,y,items):
         ink.rounded_rectangle((x,y,x+20,y+20),4,fill='#'+col)
         text(x+31,y,title,20)
         x+=int(font(20).getlength(title))+65
-text(66,48,'A city on stand-offs',54,b=True)
-text(1734,69,f'{s/1000:g} × {s/1000:g} km    /    {info["deck_percent"]:.1f}% upper deck coverage',26,'#99d9cd',anchor='rt')
-sites=[f for f in w.select() if f['kind']=='deck']
-site=max(sites,key=lambda f:f['bounds'][2]-f['bounds'][0])
-x,y,X,Y=site['bounds']
-left,right=int((x-145)/m),int((X+145)/m)
-top,bottom=int(n-Y/m),int(n-y/m)
-# Select a narrow cut with the most intersected piers.
-cols=[f['points'] for f in w.select() if f['kind']=='support' and f['surface']==site['surface']]
-def depth(p):return int(n-p[0][1]/m)
-band=10
-def score(j):
-    return sum(abs(depth(p)-j)*m<band for p in cols)*55+np.sum(deck[j,left:right])*.5+np.sum(mask_build[j,left:right])*.5
-mask_build=mask('upper_building')
-row=max(range(top,bottom),key=score)
+text(66,48,'Terraced city districts',54,b=True)
+text(1734,69,f'{s/1000:g} × {s/1000:g} km    /    {info["deck_percent"]:.1f}% deck coverage',26,'#99d9cd',anchor='rt')
+sites=[f for f in w.select() if f['kind']=='deck' and f['step']==0]
+if not sites:raise SystemExit('No decks available for the section')
+site=w.entities['deck:1:0']
+x,y=site['center']
+angle=site['angle']
+co,si=math.cos(angle),math.sin(angle)
+def sample(u,v):
+    return (int((x+co*u-si*v)/m),int(n-(y+si*u+co*v)/m))
+v=np.linspace(-site['half_width']-35,site['half_width']+35,1669)
+def cut(u):
+    ix,iy=zip(*(sample(u,q) for q in v))
+    return np.clip(iy,0,n-1),np.clip(ix,0,n-1)
+def score(u):
+    idx=cut(u)
+    return (np.isfinite(z['support'][idx]).sum()+np.isfinite(z['building'][idx]).sum()
+            +np.nan_to_num(z['upper_building'][idx]).sum()*.05)
+u=max(np.arange(-site['half_length']*.85,site['half_length']*.85,2),key=score)
+idx=cut(u)
 overview=get('overview').resize((1000,1000),Image.Resampling.LANCZOS)
 pen=ImageDraw.Draw(overview)
 for f in w.select():
@@ -46,64 +50,55 @@ for f in w.select():
         a,b,_=f['points'][0]
         pen.text((a*1000/s,1000-b*1000/s),f['name'],font=font(20,True),anchor='mm',stroke_width=3,stroke_fill='#182e38',fill='white')
 fig.paste(overview,(65,146))
-q=int(max(right-left,bottom-top+60)*.87)
-xc,yc=(left+right)//2,(top+bottom)//2
+q=round(3*site['half_length']/m)
+xc,yc=sample(0,0)
 crop=xc-q//2,yc-q//2,xc-q//2+q,yc-q//2+q
-text(1115,151,'01    /    Elevated district',29,b=True)
-text(1115,203,'Plan view with supports projected onto the deck',21,'#b1c5ca')
-im=get('overview').crop(crop).resize((619,619),Image.Resampling.LANCZOS)
+text(1115,151,'01    /    Below the station deck',29,b=True)
+text(1115,203,'Supporting buildings and the rail passage',21,'#b1c5ca')
+im=get('ground').crop(crop).resize((619,619),Image.Resampling.LANCZOS)
 pen=ImageDraw.Draw(im)
-for p in cols:
-    X0=(p[0][0]/m-crop[0])*619/q
-    Y0=(depth(p)-crop[1])*619/q
-    pen.ellipse((X0-4,Y0-4,X0+4,Y0+4),fill='white',outline='#182e38',width=1)
-r=(row-crop[1])*619/q
-for j in range(0,619,17):pen.line((j,r,j+10,r),fill='#12202e',width=3)
-for xx,letter in [(21,'A'),(595,'B')]:
+def uv(p):
+    return ((p[0]-crop[0])*619/q,(p[1]-crop[1])*619/q)
+def pix(p):return uv((p[0]/m,n-p[1]/m))
+for f in w.select():
+    if f['kind']=='express':
+        pen.line(list(map(pix,f['points'])),fill='#183948',width=14)
+        pen.line(list(map(pix,f['points'])),fill='#65e8fc',width=7)
+    if f['kind']=='deck' and f['surface']==1:
+        pen.line(list(map(pix,f['points']+f['points'][:1])),fill='#fbdb83',width=4)
+for i in range(0,len(v)-25,52):
+    pen.line([uv(sample(u,v[i])),uv(sample(u,v[i+25]))],fill='#102636',width=4)
+for pos,letter in [(v[0],'A'),(v[-1],'B')]:
+    xx,r=uv(sample(u,pos))
     pen.ellipse((xx-17,r-17,xx+17,r+17),fill='#12202e')
     pen.text((xx,r),letter,fill='white',anchor='mm',font=font(18,True))
 fig.paste(im,(1115,255))
-legend(1115,904,[('0b696d','Deck'),('ffdd8b','Street'),('ed7139','Ramp'),('ffffff','Pier / lift')])
-text(1115,971,'Three separate elevated sites' if len(sites)==3 else f'{len(sites)} separate elevated sites',27,b=True)
+legend(1115,904,[('935740','Bearing block'),('fbdb83','Deck edge'),('65e8fc','Track')])
+text(1115,971,'Support footprint by site',27,b=True)
 for i,d in enumerate(sorted(sites,key=lambda t:t['surface'])[:4]):
-    count=sum(f.get('surface')==d['surface'] and f['kind']=='support' for f in w.select())
-    text(1115,1021+i*37,f"Site {d['surface']}     {d['elevation']:.1f} m datum     /     {count} supports",21,'#afd3d2')
+    text(1115,1021+i*37,f"Site {d['surface']}      {d['bearing_fraction']:.1%}      /      Lower deck at {d['elevation']:.1f} m datum",21,'#afd3d2')
 text(65,1194,'02    /    Section A–B',30,b=True)
-text(1735,1201,'Piers within 10 m of cut    /    Vertical scale exaggerated',21,'#b1c5ca',anchor='rt')
+text(1735,1201,'Sampled across the station    /    Height in metres above datum',21,'#b1c5ca',anchor='rt')
 ink.rectangle((65,1260,1734,1592),fill='#203c4b')
-left,right=crop[0],crop[2]
-def px(j):return 65+1669*(j-left)/(right-left)
-def py(h):return 1536-5.2*h
-for h in (0,10,20,30,40):
+def py(h):return 1570-1.85*h
+for h in (0,20,60,100,140):
     ink.line((65,py(h),1734,py(h)),fill='#34515f')
     text(75,py(h)-3,str(h)+' m',16,'#9fb8bd',anchor='lb')
-pts=[(px(j),py(ground[row,j])) for j in range(left,right+1)]
-ink.polygon(pts+[(1734,1592),(65,1592)],fill='#486754')
-ink.line(pts,fill='#96c591',width=4)
-for p in cols:
-    if abs(depth(p)-row)*m<=band:
-        a=px(p[0][0]/m)
-        ink.line((a,py(p[1][2]),a,py(ground[row,int(p[0][0]/m)])+3),fill='#b4cace',width=9)
-def runs(a):
-    return np.flatnonzero(np.diff(np.r_[False,a[row,left:right],False])).reshape(-1,2)+left
-for k,col in [('building','#c5ab8d'),('upper_building','#97ddc5')]:
-    for a,b in runs(mask(k)):
-        h=z[k][row,a]
-        low=slab[row,a] if k=='upper_building' else ground[row,a]
-        if np.isfinite(low) and h>low:ink.rectangle((px(a),py(h),px(b),py(low)),fill=col)
-for a,b in runs(deck):
-    h=slab[row,a]
-    ink.rectangle((px(a),py(h),px(b),py(h)+9),fill='#4ec7bc')
-for k in ('road','upper_street'):
-    for a,b in runs(mask(k)):
-        h=z[k][row,a]
-        ink.line((px(a),py(h),px(b),py(h)),fill='#ffdd8b',width=5)
-legend(65,1620,[('486754','Graded ground'),('b4cace','Supports'),('4ec7bc','Deck slab'),('ffdd8b','Roads'),('97ddc5','Upper buildings'),('c5ab8d','Ground buildings')])
+for j,(iy,ix) in enumerate(zip(*idx)):
+    a=65+j
+    g=ground[iy,ix]
+    ink.line((a,py(g),a,1592),fill='#486754')
+    for k,col in [('building','#c5ab8d'),('support','#cb875c'),('deck','#4ec7bc'),('upper_building','#97ddc5'),('road','#ffdd8b'),('upper_street','#ffdd8b'),('express','#65e8fc')]:
+        h=z[k][iy,ix]
+        if not np.isfinite(h):continue
+        low={'deck':h-2,'upper_building':slab[iy,ix],'support':g,'building':g}.get(k,h-1)
+        if np.isfinite(low):ink.line((a,py(low),a,py(h+ (4 if k=='express' else 0))),fill=col)
+legend(65,1620,[('cb875c','Bearing buildings'),('4ec7bc','Deck slab'),('ffdd8b','Roads'),('97ddc5','Above deck'),('c5ab8d','Below deck'),('65e8fc','Rail')])
 fig.save(root/'atlas.png')
 fig=Image.new('RGB',(1700,1890),'#112531')
 ink=ImageDraw.Draw(fig)
 text(60,52,'How the city fits together',48,b=True)
-for j,(k,title,caption) in enumerate([('topology','District geometry','Gold  /  fitted quads      Mint  /  Voronoi      Coral  /  five arms'),('grading','Terrain adjustment','Blue  /  cut      Amber  /  fill      Dark  /  little change'),('ground','Ground plan','Dark  /  streets      Green  /  open space      Blue  /  water'),('transit','Transport and utilities','Peach + violet  /  metro    Pink  /  rail    Gold  /  tram    Mint  /  sewers')]):
+for j,(k,title,caption) in enumerate([('topology','District geometry','Gold  /  fitted quads      Mint  /  Voronoi      Coral  /  five arms'),('grading','Terrain adjustment','Blue  /  cut      Amber  /  fill      Dark  /  little change'),('ground','Ground plan','Dark  /  streets      Green  /  open space      Blue  /  water'),('transit','Transport and utilities','Peach + violet  /  metro    Cyan  /  express    Mint  /  sewers')]):
     x,y=60+(j%2)*815,147+864*(j//2)
     text(x,y,title,28,b=True)
     text(x,y+44,caption,20,'#afc7cd')

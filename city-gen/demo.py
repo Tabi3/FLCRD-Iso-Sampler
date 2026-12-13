@@ -18,7 +18,7 @@ for x in (mid-1,mid):
 for f in list(w.select()):
     if f['kind']=='plot' and f['surface']:w.generate_interiors(f['id'][5:])
 for f in list(w.select()):
-    if f['kind']=='building' and not f['surface']:
+    if f['kind']=='building' and not f['surface'] and 'entrance' in f:
         w.generate_interiors(f['id'])
         break
 w.save(root/'sample.citydb')
