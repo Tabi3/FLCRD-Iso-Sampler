@@ -1,0 +1,57 @@
+import math
+import numpy as np
+from scipy import ndimage as nd
+from PIL import Image
+from shapely import Polygon,union_all,LineString,box
+import contourpy
+
+HUBS=[(.36,.78),(.66,.82),(.25,.46),(.52,.51),(.81,.43),(.34,.2),(.66,.18)]
+NAMES=['Market','Campus','Harbour','Civic','Depot','Gardens','Hospital']
+AREAS=[450,3000,1900,950,4200,625,2200]
+def outlines(a,s):
+    axis=np.linspace(0,s,len(a))
+    rings,offsets=contourpy.contour_generator(x=axis,y=axis,z=a[::-1].astype(float),fill_type='OuterOffset').filled(.5,2.)
+    return union_all([Polygon(v[:k[1]],[v[i:j] for i,j in zip(k[1:],k[2:])]).buffer(0)
+                      for v,k in zip(rings,offsets)]).simplify(3)
+
+def prepare(w):
+    c=w.config
+    s=c.size_m
+    n=641
+    rng=np.random.default_rng(c.seed)
+    u=np.linspace(0,1,n)
+    x,y=u[None,:],u[::-1,None]
+    def noise(m):
+        return nd.zoom(rng.uniform(-1,1,(m,m)),n/m)
+    a=noise(5)+.38*noise(10)+.13*noise(21)+.045*noise(42)
+    def hill(x0,y0,h,b):
+        return np.exp(-((x-x0)/h)**2-((y-y0)/b)**2)
+    base=c.relief*(.36*a+.38+1.35*hill(.91,.93,.14,.16)-1.38*hill(.09,.77,.15,.14)-.89*hill(.02,.1,.14,.17))
+    center=.18+.037*np.sin(7*y+.6)+.012*np.cos(16*y)
+    river=np.abs(x-center)
+    base-=c.relief*.45*np.exp(-(river/.031)**2)
+    wet=base<c.water_level
+    cut=river<.008
+    ground=np.where(cut,np.minimum(base,c.water_level-3),base)
+    wet |= cut
+    preserve=(base>c.relief*1.05)|(np.hypot(*np.gradient(base,s/(n-1)))>.19)
+    if c.mask:
+        preserve |= np.array(Image.open(c.mask).convert('L').resize((n,n),Image.Resampling.NEAREST))>=128
+    eligible=~(preserve|wet)
+    fade=np.minimum(1,nd.distance_transform_edt(eligible)/12)
+    weights=np.zeros_like(base)
+    levels=np.zeros_like(base)
+    for (a,b),factor in zip(HUBS,[.94,.61,.84,1.,.93,.35,.83]):
+        d=np.hypot(x-a,y-b)
+        strength=factor*np.exp(-(d/.176)**2)
+        weights+=strength
+        levels+=np.median(base[d<.08])*strength
+    grade=fade*c.grading*np.minimum(1,weights)
+    terrain=ground+(levels/np.maximum(weights,1e-8)-ground)*grade
+    w.base=base
+    w.terrain=np.where(preserve,base,terrain)
+    w.water=outlines(wet,s)
+    w.reserve=outlines(preserve,s)
+    w.sensitive=w.reserve.union(w.water)
+    w.grade=grade
+    w.forest=outlines((noise(9)+.24*noise(31)+base/max(c.relief,1)>.98)&eligible,s).difference(w.sensitive)

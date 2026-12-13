@@ -1,0 +1,156 @@
+import math,random
+import networkx as nx
+from shapely import Polygon,LineString,box,union_all,Point,STRtree,segmentize
+from shapely.ops import polygonize
+from shapely.affinity import rotate
+from .terrain import prepare,HUBS,NAMES,AREAS
+from .topology import cells
+from .networks import transit
+from .platforms import platforms
+
+def parts(g):
+    if g.is_empty:return
+    if g.geom_type in ('LineString','Polygon'):yield g
+    else:
+        for v in getattr(g,'geoms',[]):yield from parts(v)
+
+def polygon(w,key,kind,g,**kwargs):
+    w.add(key,kind,list(g.exterior.coords)[:-1],polygon=True,**kwargs)
+
+def plan(w):
+    c=w.config
+    s=c.size_m
+    if c.layout not in ('quad','voronoi','hybrid') or not 5<=c.cells<=20 or not 0<=c.distortion<=.4 or not 0<=c.grading<=1 or c.block<35 or s<1500:
+        raise ValueError('Check layout, cells 5–20, distortion 0–.4, grading 0–1, block >=35 m, size >=1500 m')
+    prepare(w)
+    rng=random.Random(c.seed)
+    for kind,shape in [('water',w.water),('protected',w.reserve),('forest',w.forest)]:
+        for i,p in enumerate(parts(shape)):
+            if p.area>100:
+                if kind=='water':w.add(f'water:{i}',kind,[(x,y,c.water_level) for x,y in list(p.exterior.coords)[:-1]],polygon=True)
+                else:polygon(w,f'{kind}:{i}',kind,p)
+    for i,(x,y) in enumerate(HUBS):
+        w.add(f'hub:{i}','district',[(x*s,y*s)],name=NAMES[i])
+    def district(x,y):return min(range(len(HUBS)),key=lambda k:math.dist(HUBS[k],(x/s,y/s)))
+    mesh=cells(c)
+    trunk=union_all([p.exterior for p,k in mesh])
+    trunk=trunk.intersection(box(25,25,s-25,s-25))
+    # Through boulevard and an orbital bypass tangent to the east.
+    spine=LineString([(s*t/140,s*(.43+.082*math.sin(t/140*5.1-.4)+.115*t/140)) for t in range(141)])
+    bypass=LineString([(s*(.81+.088*math.sin(t/140*math.pi)),s*t/140) for t in range(141)])
+    trunk=union_all([trunk,spine,bypass])
+    avoid=w.sensitive.buffer(18)
+    dry=trunk.difference(w.reserve.buffer(17))
+    major=[]
+    for g in parts(dry):
+        # Crossing small bodies of water is allowed on engineered bridge decks.
+        if g.intersection(w.water).length>160:
+            major.extend(parts(g.difference(w.water.buffer(12))))
+        else:major.append(g)
+    majors=union_all(major)
+    candidate={}
+    for g in parts(majors):
+        for p in (g.coords[0],g.coords[-1]):
+            candidate.setdefault(p,[]).append(g.length)
+    circles=[]
+    for p,arms in sorted(candidate.items(),key=lambda pair:-min(pair[1])):
+        if len(arms)>=3 and min(arms)>110 and Point(p).distance(avoid)>80 and all(Point(p).distance(g)>850 for g in circles):
+            circles.append(Point(p).buffer(rng.uniform(28,42),quad_segs=24))
+            if len(circles)>=max(1,round(s/1400)):break
+    rings=union_all(circles)
+    majors=majors.difference(rings).union(rings.boundary) if circles else majors
+    locals=[]
+    alleys=[]
+    for i,(cell,kind) in enumerate(mesh):
+        x,y=cell.centroid.coords[0]
+        d=district(x,y)
+        edges=list(cell.exterior.coords)
+        a,b=max(zip(edges,edges[1:]),key=lambda pair:math.dist(*pair))
+        theta=(math.degrees(math.atan2(b[1]-a[1],b[0]-a[0]))+45)%90-45
+        theta+=rng.uniform(-4,4)
+        polygon(w,f'cell:{i}','cell',cell,layout=kind,district=d,angle=theta)
+        pitch=c.block*[.8,1.25,1.05,.88,1.43,.86,1.16][d]
+        local=rotate(cell,-theta,origin=(x,y))
+        a,b,A,B=local.bounds
+        for axis in (0,1):
+            lo,hi=(a,A) if axis else (b,B)
+            count=max(1,round((hi-lo)/pitch))
+            for j in range(1,count):
+                if count>4 and rng.random()<.12:continue
+                v=lo+(hi-lo)*(j+rng.uniform(-.12,.12))/count
+                line=LineString([(v,b-1),(v,B+1)] if axis else [(a-1,v),(A+1,v)])
+                clipped=rotate(line,theta,origin=(x,y)).intersection(cell).difference(avoid)
+                for g in parts(clipped):
+                    if g.length<pitch*.77 or g.intersects(rings.buffer(10)):continue
+                    if g.interpolate(.5,normalized=True).distance(cell.boundary)<22:continue
+                    p,q=g.coords[0],g.coords[-1]
+                    if rng.random()<.115:q=g.interpolate(.71,normalized=True).coords[0]
+                    locals.append(LineString([p,q]))
+    # Subdivide occasional full blocks with a narrow service street.
+    for face in polygonize(union_all([majors,*locals],grid_size=.01)):
+        if not 8500<face.area<34000 or rng.random()>c.alleys:continue
+        x,y=face.centroid.coords[0]
+        a=rotate(LineString([(x-250,y),(x+250,y)]),rng.uniform(-27,27),origin=(x,y))
+        for g in parts(face.intersection(a)):
+            if g.length>58 and not g.intersects(avoid) and not g.intersects(rings.buffer(8)):alleys.append(g)
+    sources=[*parts(majors),*locals,*alleys]
+    types=[19]*(len(sources)-len(locals)-len(alleys))+[rng.choice([7,9,10]) for g in locals]+[3.6]*len(alleys)
+    tree=STRtree(sources)
+    graph=nx.Graph()
+    records=[]
+    for j,line in enumerate(parts(union_all(sources,grid_size=.01))):
+        if line.length<.001:continue
+        a,b=line.coords[0],line.coords[-1]
+        graph.add_edge(a,b)
+        mid=line.interpolate(.5,normalized=True)
+        width=types[tree.nearest(mid)]
+        if min(mid.distance(spine),mid.distance(bypass))<.03:width=24
+        records.append((a,b,line,width))
+    main=max(nx.connected_components(graph),key=len)
+    roads=[]
+    piersafe=[]
+    for i,(a,b,line,width) in enumerate(records):
+        if a not in main:continue
+        one=width==7 and rng.random()<.45
+        pts=list(segmentize(line,16).coords)
+        bridge=line.intersects(w.water)
+        if line.distance(w.water)<100:
+            pts=[(x,y,max(w.z(x,y),c.water_level+5-.085*Point(x,y).distance(w.water))) for x,y in pts]
+        w.add(f'road:{i}','road',pts,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=bridge)
+        roads.append(line)
+        piersafe.append(line.buffer(width/2+4,quad_segs=3))
+    transit(w,None,None)
+    forbidden=union_all([avoid,*piersafe]+[LineString([p[:2] for p in f['points']]).buffer(8) for f in w.select() if f['kind']=='regional_train'])
+    platforms(w,mesh,forbidden)
+    obstructions=union_all([Point(f['points'][0]).buffer(5) if f['kind']=='support' else LineString(f['points']).buffer(7) for f in w.select() if f['kind'] in ('support','deck_ramp')])
+    count=0
+    def split(p,d,depth=0):
+        nonlocal count
+        if p.geom_type!='Polygon' or p.area<150 or p.interiors:return
+        if p.area>AREAS[d]*rng.uniform(1.3,1.66) and depth<9:
+            a,b,A,B=p.bounds
+            side=list(p.minimum_rotated_rectangle.exterior.coords)
+            u,v=max(zip(side,side[1:]),key=lambda pair:math.dist(*pair))
+            theta=math.degrees(math.atan2(v[1]-u[1],v[0]-u[0]))
+            center=p.centroid
+            local=rotate(p,-theta,origin=center)
+            a,b,A,B=local.bounds
+            m=a+(A-a)*rng.uniform(.425,.575)
+            children=[rotate(local.intersection(q),theta,origin=center) for q in (box(a,b,m,B),box(m,b,A,B))]
+            if all(child.geom_type=='Polygon' and child.area>140 for child in children):
+                for q in children:split(q,d,depth+1)
+                return
+        if p.area>20000:return
+        count+=1
+        polygon(w,'plot:'+str(count),'plot',p,district=d,surface=0)
+    obstacles=union_all([w.sensitive.buffer(7),w.forest,obstructions,rings])
+    venues=['stadium','arena']
+    for i,face in enumerate(sorted(polygonize(roads),key=lambda g:-g.area)):
+        if face.area<900 or face.area>125000:continue
+        for p in parts(face.buffer(-11,join_style=2).difference(obstacles)):
+            if p.area<260 or p.interiors:continue
+            d=district(*p.centroid.coords[0])
+            if (venues and p.area>(27000 if len(venues)>1 else 13500)) or rng.random()<.065:
+                kind=venues.pop(0) if venues and p.area>(27000 if len(venues)>1 else 13500) else 'park'
+                polygon(w,f'{kind}:{i}:{count}',kind,p)
+            else:split(p,d)
