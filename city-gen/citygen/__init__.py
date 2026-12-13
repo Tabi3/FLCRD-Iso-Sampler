@@ -18,6 +18,7 @@ class WorldConfig:
     distortion:float=.24
     poles:int=3
     cells:int=7
+    local_highways:int=1
     grading:float=.86
     deck_height:float=20
     core_x:float=.52

@@ -4,7 +4,7 @@ import numpy as np
 from shapely import LineString, Polygon, Point, union_all
 
 
-def connect(w, spine):
+def connect(w, spine, routes):
     roads=[f for f in w.select() if f['kind']=='road' and not f['oneway']]
     from .hierarchy import access_nodes
     nodes=access_nodes(w)
@@ -26,6 +26,21 @@ def connect(w, spine):
     trunk[0],trunk[-1]=ends
     for i in range(0,160,5):
         w.add(f'sky:{i}','skyway',trunk[i:i+6],'drive',14,host='highway')
+    # Cross above the intercity skyway with independent ground approaches.
+    for j,route in enumerate(routes):
+        points=[p for f in roads if f['road_class']=='local_highway'
+                for p in (f['points'][0],f['points'][-1]) if route.distance(Point(p))<.03]
+        start,end=min(points,key=lambda p:p[1]),max(points,key=lambda p:p[1])
+        top=max(datum+9,max(p[2] for p in points)+12)
+        path=[]
+        for t in np.linspace(0,1,161):
+            x,y=route.interpolate(t,normalized=True).coords[0]
+            u=min(1,min(t,1-t)*route.length/min(650,.35*route.length))
+            h=(start if t<.5 else end)[2]
+            path.append((x,y,h+(top-h)*u*u*(3-2*u)))
+        path[0],path[-1]=start,end
+        for i in range(0,160,5):
+            w.add(f'local_sky:{j}:{i}','skyway',path[i:i+6],'drive',11,host='local_highway')
     for f in decks:
         i=f['site']
         x,y=f['center']

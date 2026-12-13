@@ -22,7 +22,7 @@ def render(w,folder,n=1536):
     base=resize(w.base)
     def pixel(p):return (round(p[0]/m-.5),round(n-.5-p[1]/m))
     def blank():return Image.new('I',(n,n))
-    images={k:blank() for k in ['skyway','sky_link','service','frontage','highway','bent','vacant','express','plot','cell','park','forest','stadium','arena','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
+    images={k:blank() for k in ['skyway','sky_link','service','frontage','highway','local_highway','boundary','local_skyway','bent','vacant','express','plot','cell','park','forest','stadium','arena','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
     pens={k:ImageDraw.Draw(v) for k,v in images.items()}
     heights={k:np.zeros_like(z) for k in ['skyway','sky_link','service','express','deck','upper_street','deck_ramp','metro_a','metro_b','tram','regional_train','sewer','support','building','upper_building','road','lot']}
     # Exact longitudinal projection per segment inside the width of each curve.
@@ -86,8 +86,9 @@ def render(w,folder,n=1536):
             pens[k].line(xy,1,width,joint='curve')
             if k in heights:
                 for p,q in zip(pts,pts[1:]):segment(k,p,q,f['width']+2*m)
+            if k=='skyway' and f.get('host')=='local_highway':pens['local_skyway'].line(xy,1,width)
             if k=='road':
-                if f.get('road_class') in ('frontage','highway'):pens[f['road_class']].line(xy,1,width)
+                if f.get('road_class') in ('frontage','highway','local_highway','boundary'):pens[f['road_class']].line(xy,1,width)
                 if f['width']>=15:pens['major'].line(xy,1,width)
                 if f['width']<5:pens['alley'].line(xy,1,width)
                 if f['oneway']:pens['oneway'].line(xy,1,width)
@@ -124,7 +125,7 @@ def render(w,folder,n=1536):
         area[:,:,j]=np.interp(z,[-12,0,11,33],ch)*relief
     def coat(a,k,c):a[masks[k]]=rgb(c)
     palette=np.array([rgb(c) for c in ('e2b580','c5b8d9','8dbcc7','dfca9f','99acb6','e1b4a4','c2cbd8')])
-    tones=np.array([cells.get(i,0) for i in range(len(cells)+1)])
+    tones=np.array([cells.get(i,0)%len(palette) for i in range(len(cells)+1)])
     marked=masks['plot']
     tint=np.random.default_rng(15).uniform(.9,1.07,arrays['plot'].max()+1)
     area[marked]=palette[tones[arrays['cell'][marked]]]*tint[arrays['plot'][marked],None]
@@ -136,6 +137,7 @@ def render(w,folder,n=1536):
     coat(area,'vacant','c2c7a4')
     coat(area,'building','c08a60')
     coat(area,'support','935740')
+    coat(area,'local_highway','863f23')
     coat(area,'highway','182938')
     coat(area,'frontage','76664a')
     coat(area,'service','ffae53')
@@ -153,9 +155,11 @@ def render(w,folder,n=1536):
                       ('tram','ffd45b'),('regional_train','fa567c'),('express','45c8fa'),
                       ('deck_ramp','ed7139'),('sky_link','ff9757'),('service','ffae53')]:
         layer(key,[(key,color)])
+    for key,color in [('local_highway','eb9254'),('boundary','4faaa2'),('local_skyway','885bdb')]:
+        layer(key,[(key,color)])
     layer('highway',[('highway','183c5c'),('frontage','d29239')])
     layer('podiums',[('support','9a5944'),('service','ffae53')])
-    layer('skyway',[('skyway','ba4a81'),('sky_link','ed7139')])
+    layer('skyway',[('skyway','ba4a81'),('local_skyway','885bdb'),('sky_link','ed7139')])
     for f in w.select():
         if f['kind']!='deck':continue
         footprint=Image.new('1',(n,n))

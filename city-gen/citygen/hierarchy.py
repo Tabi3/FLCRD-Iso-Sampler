@@ -1,10 +1,12 @@
-"""Reserve first, then choose a through alignment and branch catchments."""
+"""Reserve first, then choose a through alignment and intersection districts."""
 import math
-from dataclasses import replace
+from bisect import bisect_right
+from shapely.ops import split
+from shapely import STRtree
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 from shapely import LineString, Point, MultiPoint, voronoi_polygons, union_all
-from .terrain import HUBS
+from .terrain import NAMES
 from .topology import cells
 
 
@@ -37,6 +39,8 @@ def highway(w):
             for y in np.linspace(.28*s,.72*s,23):
                 g=alignment(s,y,turn,sign)
                 if g.bounds[1]<.18*s or g.bounds[3]>.82*s or g.intersects(hard):continue
+                # All three continuous bridge corridors need dry approaches.
+                if any(Point(p).distance(w.water)<52 for p in (g.coords[0],g.coords[-1])):continue
                 d=np.linspace(0,g.length,math.ceil(g.length/10)+1)
                 raw=np.array([w.z(*g.interpolate(t).coords[0]) for t in d])
                 profile=gaussian_filter1d(np.maximum(raw,w.config.water_level+5),7)
@@ -54,47 +58,78 @@ def highway(w):
     return spine,lambda x,y:float(np.interp(spine.project(Point(x,y)),d,profile))
 
 
-def districts(w,spine):
-    s=w.config.size_m
-    hubs=[]
-    branches=[]
-    for x,y in HUBS:
-        target=Point(x*s,y*s)
-        candidates=[]
-        for dx in (0,-.05,.05,-.1,.1):
-            for dy in (0,.06,-.06,.12,-.12):
-                p=Point((x+dx)*s,(y+dy)*s)
-                if min(p.x,p.y,s-p.x,s-p.y)<50 or p.distance(w.sensitive)<25:continue
-                a=spine.interpolate(spine.project(p))
-                if a.distance(p)<85:continue
-                line=LineString([a,p])
-                if line.distance(w.reserve)<15:continue
-                candidates.append((p.distance(target)+line.intersection(w.water).length,line))
-        if not candidates:continue
-        line=min(candidates,key=lambda t:t[0])[1]
-        branches.append(line)
-        hubs.append(line.coords[-1])
-    if not hubs:raise ValueError('No eligible branch sites')
-    def district(x,y):
-        return min(range(len(hubs)),key=lambda i:math.dist(hubs[i],(x,y)))
+def local_routes(w,spine):
+    """Choose dry cross-town corridors near the desired spacing."""
     c=w.config
-    if c.layout!='hybrid':return hubs,branches,district,cells(c)
-    # Group fitted cells by branch. Retessellate selected catchments while
-    # keeping their outer seams fixed for the neighboring quad districts.
-    base=cells(replace(c,layout='quad'))
-    mesh=[]
-    for i in range(len(hubs)):
-        group=[p for p,_ in base if district(*p.centroid.coords[0])==i]
-        if i not in (2,3) or len(group)<3:
-            mesh.extend((p,'quad') for p in group)
-            continue
-        area=union_all(group)
-        diagram=voronoi_polygons(MultiPoint([p.centroid for p in group]),extend_to=area)
-        for p in diagram.geoms:
-            clipped=p.intersection(area)
-            for g in getattr(clipped,'geoms',[clipped]):
-                if g.geom_type=='Polygon' and g.area>0:mesh.append((g,'voronoi'))
-    return hubs,branches,district,mesh
+    if not 0<=c.local_highways<=5:
+        raise ValueError("local_highways must be between 0 and 5")
+    s=c.size_m
+    routes=[]
+    for i in range(c.local_highways):
+        target=s*(i+1)/(c.local_highways+1)
+        choices=[]
+        # Bearing is independent of the intercity highway's bend limits.
+        preferred=np.random.default_rng([c.seed,i,31]).choice([-30,-20,-10,0,10,20,30])
+        for angle in (-30,-20,-10,0,10,20,30):
+            dx=.5*s*math.tan(math.radians(angle))
+            for x in np.linspace(.1*s,.9*s,81):
+                if x-abs(dx)<60 or x+abs(dx)>s-60:continue
+                line=LineString([(x-dx,0),(x+dx,s)])
+                if line.distance(w.sensitive)<35 or any(line.distance(g)<300 for g in routes):continue
+                hit=line.intersection(spine)
+                if hit.is_empty or hit.geom_type!='Point':continue
+                if not .35<line.project(hit,normalized=True)<.65:continue
+                z=[w.z(x+(2*t-1)*dx,t*s) for t in np.linspace(0,1,61)]
+                score=abs(x-target)+12*np.ptp(z)+s*.002*abs(angle-preferred)
+                choices.append((score,line))
+        if choices:routes.append(min(choices,key=lambda item:item[0])[1])
+    return routes
+
+
+def districts(w,spine,routes,exclusion):
+    """Use real through streets at the highway as division points."""
+    c=w.config
+    base=cells(c)
+    edges=union_all([p.exterior for p,_ in base])
+    crossings=[line.intersection(spine) for line in routes]
+    through=[]
+    for g in edges.geoms:
+        hit=g.intersection(spine)
+        if hit.geom_type!='Point' or hit.is_empty:continue
+        if min(hit.x,c.size_m-hit.x)<80 or hit.distance(exclusion)<60:continue
+        if any(hit.distance(q)<85 for q in crossings):continue
+        # Keep the actual cell edge across both frontage streets.
+        if min(Point(p).distance(spine) for p in (g.coords[0],g.coords[-1]))<40:continue
+        crossings.append(hit)
+        through.append(g.intersection(spine.buffer(40)))
+    stations=sorted(spine.project(q) for q in crossings)
+    for i,t in enumerate(stations):
+        w.add(f'junction:{i}','junction',[spine.interpolate(t).coords[0]],station=t)
+    mesh=base
+    for axis in [spine,*routes]:
+        mesh=[(piece,k) for p,k in mesh for piece in split(p,axis).geoms if piece.area>.01]
+    # Group entire faces so dividers continue along fitted streets inland.
+    groups={}
+    numbers={}
+    ids=[]
+    for p,k in mesh:
+        q=p.representative_point()
+        t=spine.project(q)
+        contact=p.intersection(spine)
+        station=spine.project(contact.interpolate(.5,normalized=True)) if contact.length else t
+        key=(bisect_right(stations,station),q.y>spine.interpolate(t).y)
+        ids.append(numbers.setdefault(key,len(numbers)))
+        groups.setdefault(key,[]).append(p)
+    for i,faces in enumerate(groups.values()):
+        q=max(faces,key=lambda p:p.difference(exclusion).area).difference(exclusion)
+        if q.is_empty:continue
+        name=NAMES[i%len(NAMES)]
+        if i>=len(NAMES):name+=f' {1+i//len(NAMES)}'
+        w.add(f'hub:{i}','district',[q.representative_point().coords[0]],name=name,district=i)
+    tree=STRtree([p for p,k in mesh])
+    def district(x,y):
+        return ids[tree.nearest(Point(x,y))]
+    return edges,through,district,mesh
 
 
 def access_nodes(w):

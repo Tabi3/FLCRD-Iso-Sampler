@@ -3,8 +3,8 @@ import networkx as nx
 from shapely import Polygon,LineString,box,union_all,Point,STRtree,segmentize
 from shapely.ops import polygonize
 from shapely.affinity import rotate
-from .terrain import prepare,HUBS,NAMES,AREAS
-from .hierarchy import highway, districts
+from .terrain import prepare,AREAS
+from .hierarchy import highway, districts, local_routes
 from .networks import transit, viaducts
 from .platforms import platforms, core_distance
 
@@ -42,45 +42,50 @@ def plan(w):
                 else:polygon(w,f'{kind}:{i}',kind,p)
     spine,profile=highway(w)
     frontage=[spine.offset_curve(k) for k in (-38,38)]
-    hubs,branches,district,mesh=districts(w,spine)
-    for i,(x,y) in enumerate(hubs):
-        w.add(f'hub:{i}','district',[(x,y)],name=NAMES[i])
-    trunk=union_all([p.exterior for p,k in mesh]).intersection(box(25,25,s-25,s-25))
+    routes=local_routes(w,spine)
+    frame=box(0,0,s,s)
+    # A shared clipping edge lets every incoming street node into the rim.
+    exclusion=w.sensitive.buffer(24).buffer(-3).simplify(2)
+    rim=exclusion.boundary.intersection(frame)
+    edges,through,district,mesh=districts(w,spine,routes,exclusion)
     corridor=spine.buffer(37.98)
-    trunk=union_all([trunk.difference(corridor),*branches])
-    avoid=w.sensitive.buffer(18)
-    dry=trunk.difference(w.reserve.buffer(17))
-    major=[]
-    for g in parts(dry):
-        # Crossing small bodies of water is allowed on engineered bridge decks.
-        if g.intersection(w.water).length>160:
-            major.extend(parts(g.difference(w.water.buffer(12))))
-        else:major.append(g)
-    majors=union_all(major)
+    trunk=edges.intersection(box(25,25,s-25,s-25)).difference(corridor)
+    avoid=exclusion
+    majors=union_all([trunk,*through]).difference(exclusion)
+    # Restore only complete, short spans between opposite perimeter nodes.
+    spans=[]
+    for span in parts(trunk.intersection(exclusion)):
+        if span.length>185 or span.distance(spine)<250 or span.distance(w.reserve)<18:continue
+        if not span.crosses(w.water) or span.distance(frame.boundary)<30:continue
+        if any(Point(p).distance(rim)>.001 for p in (span.coords[0],span.coords[-1])):continue
+        if any(span.distance(other)<400 for other in spans):continue
+        spans.append(span)
+    majors=union_all([majors,*spans])
     candidate={}
     for g in parts(majors):
         for p in (g.coords[0],g.coords[-1]):
             candidate.setdefault(p,[]).append(g.length)
     circles=[]
+    axes=union_all([spine,*routes])
     for p,arms in sorted(candidate.items(),key=lambda pair:-min(pair[1])):
-        if Point(p).distance(spine)>110 and len(arms)>=3 and min(arms)>110 and Point(p).distance(avoid)>80 and all(Point(p).distance(g)>850 for g in circles):
+        if Point(p).distance(axes)>110 and len(arms)>=3 and min(arms)>110 and Point(p).distance(avoid)>80 and all(Point(p).distance(g)>850 for g in circles):
             circles.append(Point(p).buffer(rng.uniform(28,42),quad_segs=24))
             if len(circles)>=max(1,round(s/1400)):break
     rings=union_all(circles)
     majors=majors.difference(rings).union(rings.boundary) if circles else majors
-    majors=union_all([majors,spine,*frontage])
+    majors=union_all([majors,spine,*frontage,*routes,rim])
     avoid=avoid.union(corridor)
     locals=[]
     alleys=[]
     for i,(cell,kind) in enumerate(mesh):
         x,y=cell.centroid.coords[0]
-        d=district(x,y)
+        d=district(*cell.representative_point().coords[0])
         edges=list(cell.exterior.coords)
         a,b=max(zip(edges,edges[1:]),key=lambda pair:math.dist(*pair))
         theta=(math.degrees(math.atan2(b[1]-a[1],b[0]-a[0]))+45)%90-45
         theta+=rng.uniform(-4,4)
         polygon(w,f'cell:{i}','cell',cell,layout=kind,district=d,angle=theta)
-        pitch=c.block*[.8,1.25,1.05,.88,1.43,.86,1.16][d]
+        pitch=c.block*[.8,1.25,1.05,.88,1.43,.86,1.16][d%len(AREAS)]
         local=rotate(cell,-theta,origin=(x,y))
         a,b,A,B=local.bounds
         for axis in (0,1):
@@ -95,7 +100,7 @@ def plan(w):
                     if g.length<pitch*.77 or g.intersects(rings.buffer(10)):continue
                     if g.interpolate(.5,normalized=True).distance(cell.boundary)<22:continue
                     p,q=g.coords[0],g.coords[-1]
-                    if rng.random()<.115:q=g.interpolate(.71,normalized=True).coords[0]
+                    if rng.random()<.115 and Point(q).distance(rim)>1:q=g.interpolate(.71,normalized=True).coords[0]
                     locals.append(LineString([p,q]))
     # Subdivide occasional full blocks with a narrow service street.
     for face in polygonize(union_all([majors,*locals],grid_size=.01)):
@@ -116,17 +121,22 @@ def plan(w):
         mid=line.interpolate(.5,normalized=True)
         width=types[tree.nearest(mid)]
         d=district(mid.x,mid.y)
-        if width==19:width=[17,16,21,24,23,15,18][d]
-        elif width>=7:width=round(width*[.9,1,1.15,1.1,1.3,.86,1][d],1)
-        role='highway' if mid.distance(spine)<.03 else 'frontage' if min(mid.distance(g) for g in frontage)<.03 else 'district_main' if width>=15 else 'minor'
-        records.append((a,b,line,10 if role=='frontage' else 24 if role=='highway' else width,role))
-    main=max(nx.connected_components(graph),key=len)
+        if width==19:width=[17,16,21,24,23,15,18][d%len(AREAS)]
+        elif width>=7:width=round(width*[.9,1,1.15,1.1,1.3,.86,1][d%len(AREAS)],1)
+        if mid.distance(spine)<.03:role='highway'
+        elif any(mid.distance(g)<.03 for g in routes):role='local_highway'
+        elif mid.distance(rim)<.03:role='boundary'
+        elif min(mid.distance(g) for g in frontage)<.03:role='frontage'
+        else:role='district_main' if width>=15 else 'minor'
+        width={'local_highway':18,'boundary':12,'frontage':10,'highway':24}.get(role,width)
+        records.append((a,b,line,width,role))
+    main=nx.node_connected_component(graph,min(graph,key=lambda p:math.dist(p,spine.coords[0])))
     roads=[]
     piersafe=[]
     for i,(a,b,line,width,role) in enumerate(records):
         if a not in main:continue
         one=role=="minor" and width<=7 and rng.random()<.45
-        bridge=line.intersects(w.water)
+
         if role in ('district_main','frontage') and line.length>80:
             from shapely.ops import substring
             count=math.ceil(line.length/70)
@@ -136,14 +146,14 @@ def plan(w):
             pts3=[(x,y,profile(x,y) if Point(x,y).distance(spine)<.03 else
                    max(w.z(x,y),c.water_level+5-.085*Point(x,y).distance(w.water)))
                    for x,y in segmentize(section,16).coords]
-            w.add(f'road:{i}:{part}','road',pts3,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=bridge,road_class=role,branch=role=="district_main" and any(g.distance(line.centroid)<.03 for g in branches),district=district(*line.centroid.coords[0]))
+            w.add(f'road:{i}:{part}','road',pts3,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=section.intersects(w.water),road_class=role,district=district(*line.centroid.coords[0]))
         roads.append(line)
         piersafe.append(line.buffer(width/2+4,quad_segs=3))
     transit(w,spine,None)
     forbidden=union_all([avoid,*piersafe]+[LineString([p[:2] for p in f['points']]).buffer(8) for f in w.select() if f['kind']=='regional_train'])
-    platforms(w,mesh,forbidden,spine)
+    platforms(w,mesh,forbidden,spine,routes)
     from .corridor import connect
-    connect(w,spine)
+    connect(w,spine,routes)
     reserved=[]
     for f in w.select():
         if f['kind']=='deck':
@@ -159,7 +169,7 @@ def plan(w):
         if p.geom_type!='Polygon' or p.area<150 or p.interiors:return
         distance=core_distance(c,*p.centroid.coords[0])
         scale=1+(c.fringe_lot_scale-1)*distance**1.6
-        if p.area>AREAS[d]*scale*rng.uniform(1.3,1.66) and depth<9:
+        if p.area>AREAS[d%len(AREAS)]*scale*rng.uniform(1.3,1.66) and depth<9:
             a,b,A,B=p.bounds
             side=list(p.minimum_rotated_rectangle.exterior.coords)
             u,v=max(zip(side,side[1:]),key=lambda pair:math.dist(*pair))

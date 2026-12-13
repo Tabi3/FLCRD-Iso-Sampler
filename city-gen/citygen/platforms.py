@@ -19,7 +19,7 @@ def components(shape):
             yield from components(g)
 
 
-def platforms(w, mesh, forbidden, spine):
+def platforms(w, mesh, forbidden, spine, local_routes=()):
     c=w.config
     if c.max_city_levels<2 or not c.sites or not c.deck_scale:
         return
@@ -59,6 +59,7 @@ def platforms(w, mesh, forbidden, spine):
         if not Polygon([(0,0),(0,c.size_m),(c.size_m,c.size_m),(c.size_m,0)]).contains(deck.buffer(40)):
             continue
         if deck.distance(spine)<25 or deck.distance(spine)>c.size_m*.23:continue
+        if any(deck.distance(route)<25 for route in local_routes):continue
         if deck.intersects(w.sensitive.buffer(15)) or deck.intersection(w.forest).area>.08*deck.area:
             continue
         if any(deck.distance(g)<40 for g in used):

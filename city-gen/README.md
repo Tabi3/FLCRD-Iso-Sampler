@@ -29,9 +29,13 @@ The regression test checks the seed 42 default. The report scripts use the first
 
 1. Map water and reserve protected land and four open spaces before routing.
 2. Compare 23 straight east–west corridors by grading work, water crossings and proximity to the center. If needed, compare paired 45° or 90° turns with a 210 m radius. The design profile limits grade to 4.5%. The search uses a central bend location and fails explicitly if no candidate clears the reserves. Frontage streets follow the selected highway at 38 m offsets.
-3. Route branches toward district hubs. Assign fitted cells to the nearest branch tip. Hybrid mode rebuilds selected groups as Voronoi cells inside their original perimeter.
-4. Build district main streets along cell edges, then subdivide interiors with local grids and alleys. Street widths, orientations and parcel sizes vary across districts.
+3. Fit the primary street mesh. The intercity highway divides the two sides of the city. Through streets crossing it and local highways mark divisions along its length. Group whole cells by crossing interval, using the highway frontage of each cell where available. Hybrid mode inserts a Voronoi patch in the fitted quad mesh.
+4. Build common perimeter roads around protected areas, reserved parks and water. Streets terminate on these roads. Short district spans up to 185 m reconnect banks where an entire crossing fits between perimeter nodes. Perimeters continue to the map edge where the feature extends beyond the tile. Unprotected forest is ordinary terrain. Subdivide cell interiors with local grids and alleys.
 5. Attach ground entrances for platforms only at highway, frontage or district main nodes. Junctions shared with minor roads are excluded. This restriction applies to connections, so ramps can cross over local streets.
+
+Use `--local-highways 2` to request two cross-town highways. The default is one and the supported range is 0–5. The planner samples bearings from 30° west to 30° east of north in 10° steps and scores dry routes by relief, position and a seeded bearing preference. It skips corridors without room. Local highways cross the intercity highway at grade. Their skyways pass above its skyway with separate approaches at the map edges. Deck footprints keep 25 m clear of local highway centerlines. Platform links still target the intercity skyway.
+
+The intercity road class remains `highway`. The new classes are `local_highway` and `boundary`. Skyways identify their road class in `host`. The aligned overlays include `local_highway.png`, `local_skyway.png` and `boundary.png`. Use the curve data for stacked skyway elevations at a single pixel.
 
 Use a fresh output directory for each run to avoid retaining PNGs from earlier sites.
 
@@ -101,6 +105,6 @@ Collections group curves, strips, platforms, terrain and buildings. Toggle overl
 
 ## Validation and limits
 
-The output of `python test_city.py` gives the example counts and maximum ramp grade. test_city.py checks connected walking, routes from room centers to entrances, tile-order consistency, actual raster support and ramp exclusions, mask alignment, original protected heights and the fit area. stress.py checks five other seed/layout combinations, single slabs and no decks. Results for other settings can vary.
+The output of `python test_city.py` gives the example counts and maximum ramp grade. test_city.py checks connected walking, routes from room centers to entrances, tile-order consistency, actual raster support and ramp exclusions, mask alignment, original protected heights and the fit area. stress.py checks zero and two local highways, five other seed/layout combinations, single slabs and no decks. Results for other settings can vary.
 
 This is a procedural planning model. It does not model foundations or load paths, or certify structural loads, every 3D conflict, sight lines, flood flow, parcel frontage or vehicles turning onto ramps. Stations and sports venues are simplified sites. Sewer linings and interiors are schematic. Single-category height maps retain a single surface per pixel. Curves remain the geometry source. Network connections are graph links and may lack physically modeled doors, shafts or sidewalks. Regional and detailed generators are independent. On-demand development is local, and full world streaming and automatic cross-scale reconciliation remain future work.

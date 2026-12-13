@@ -126,3 +126,39 @@ assert route.distance(blocked.reserve)>52
 samples=np.linspace(0,route.length,500)
 z=[height(*route.interpolate(t).coords[0]) for t in samples]
 assert max(abs(np.diff(z)/np.diff(samples)))<.04501
+
+# Check exported XYZ endpoints, including the two abutments of each bridge.
+from shapely import Point
+network=nx.Graph()
+bridges=nx.Graph()
+for f in roads:
+    endpoints=tuple(tuple(p) for p in (f['points'][0],f['points'][-1]))
+    network.add_edge(*endpoints)
+    if f['bridge']:bridges.add_edge(*endpoints)
+assert nx.is_connected(network) and bridges.number_of_edges()
+rim=union_all([LineString(f['points']) for f in roads if f['road_class']=='boundary'])
+water=union_all([footprint(f) for f in w.select() if f['kind']=='water'])
+for p,degree in network.degree:
+    if degree==1 and Point(p).distance(rim)<1:
+        assert min(*p[:2],3000-p[0],3000-p[1])<.01
+for component in nx.connected_components(bridges):
+    ends=[p for p in component if bridges.degree(p)==1]
+    assert len(ends)==2
+    assert all(network.degree(p)>=2 and Point(p).distance(water)>0 for p in ends)
+for f in w.select():
+    if f['kind']=='junction' and 'station' in f:
+        assert any(network.degree(p)>=4 and math.dist(f['points'][0][:2],p[:2])<.02 for p in network)
+for host in ('highway','local_highway'):
+    sky=nx.Graph()
+    for f in w.select():
+        if f.get('host')==host and f['kind']=='skyway':
+            sky.add_edge(tuple(f['points'][0]),tuple(f['points'][-1]))
+    assert nx.is_connected(sky)
+    assert len(set(sky)&set(network))==2
+# Seed 42 now crosses at 70 degrees. Verify the skyway follows that bearing.
+local=union_all([LineString([p[:2] for p in f['points']]) for f in roads if f['road_class']=='local_highway'])
+assert local.bounds[2]-local.bounds[0]>500
+for f in w.select():
+    if f.get('host')=='local_highway':
+        assert all(Point(p).distance(local)<.02 for p in f['points'])
+assert all(footprint(f).distance(local)>24.98 for f in w.select() if f['kind']=='deck')
