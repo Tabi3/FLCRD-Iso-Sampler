@@ -6,7 +6,8 @@ from shapely import LineString, Polygon, Point, union_all
 
 def connect(w, spine):
     roads=[f for f in w.select() if f['kind']=='road' and not f['oneway']]
-    nodes=sorted({p for f in roads for p in (f['points'][0],f['points'][-1])})
+    from .hierarchy import access_nodes
+    nodes=access_nodes(w)
     highway=sorted({p for f in roads if f['road_class']=='highway' for p in (f['points'][0],f['points'][-1])})
     if not highway:
         raise ValueError('No usable highway connections')
@@ -51,7 +52,8 @@ def connect(w, spine):
         for sign in (-1,1):
             end=ground(sign*L,v)
             outer=[p for p in nodes if ((p[0]-end[0])*co+(p[1]-end[1])*si)*sign>5]
-            tip=min(outer,key=lambda p:math.dist(p,end))
+            tip=next((p for p in sorted(outer,key=lambda p:math.dist(p,end)) if LineString([end,p]).distance(w.sensitive)>6),None)
+            if tip is None:raise ValueError('No protected-land-safe loading street approach')
             path=[ground(u,v) for u in np.linspace(0,sign*L,23)]+[tip]
             w.add(f'service:{i}:{sign}','service',path,'drive',7,site=i)
         base=ground(0,v)
@@ -69,6 +71,7 @@ def connect(w, spine):
                 tangent=np.subtract(trunk[j+1],trunk[j-1])
                 e=b-sign*d*.33*tangent/np.linalg.norm(tangent)
                 pts=[(1-t)**3*a+3*t*(1-t)**2*c+3*t*t*(1-t)*e+t**3*b for t in np.linspace(0,1,51)]
+                if LineString(pts).distance(w.reserve)<8:continue
                 if any(LineString(pts).distance(Polygon(g['points']))<9 for g in decks if g['site']!=i):continue
                 choices.append((d,pts))
         if choices:

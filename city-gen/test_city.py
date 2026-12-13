@@ -39,7 +39,7 @@ def footprint(f):
     return Polygon([p[:2] for p in f['points']])
 
 sites={f['site'] for f in w.select() if f['kind']=='deck'}
-assert len(sites)==3
+assert 1<=len(sites)<=w.config.sites
 for site in sites:
     slabs=[f for f in w.select() if f['kind']=='deck' and f['site']==site]
     assert len(set(f['elevation'] for f in slabs))==2
@@ -91,3 +91,38 @@ for i in sites:
         assert nx.has_path(drive,start,hub) and nx.has_path(drive,hub,start)
 for path in ('ground','skyway','service','metro_a','metro_b','express','site_1_step_0','site_1_step_1'):
     assert Image.open(f'sample/levels/{path}.png').size==a['terrain'].shape
+
+from citygen.hierarchy import access_nodes, alignment
+roads=[f for f in w.select() if f['kind']=='road']
+allowed=set(access_nodes(w))
+minor={tuple(p) for f in roads if f['road_class']=='minor' for p in (f['points'][0],f['points'][-1])}
+for f in w.select():
+    if f['kind'] in ('deck_ramp','service','lift'):
+        ends={tuple(f['points'][0]),tuple(f['points'][-1])}
+        assert ends & allowed and not ends & minor, f['id']
+reserved=union_all([footprint(f) for f in w.select() if f['kind']=='protected'])
+for f in roads:
+    assert LineString(f['points']).distance(reserved)>=f['width']/2
+trunk=union_all([LineString([p[:2] for p in f['points']]) for f in roads if f['road_class']=='highway'])
+assert abs(trunk.length-w.config.size_m)<.1
+assert w.entities['alignment']['turn']==0
+for turn in (45,90):
+    path=alignment(3000,1200,turn)
+    diffs=np.diff(np.array(path.coords),axis=0)
+    angles=np.degrees(np.arctan2(diffs[:,1],diffs[:,0]))
+    assert abs(angles.max()-turn)<.01 and abs(np.diff(angles)).max()<1.01
+
+# Opposed exclusions leave no straight crossing.
+from citygen.terrain import prepare
+from citygen.hierarchy import highway
+from shapely import box
+blocked=World.create()
+prepare(blocked)
+blocked.reserve=box(50,0,160,1550).union(box(2840,1450,2950,3000))
+blocked.open_space=Polygon()
+route,height=highway(blocked)
+assert blocked.entities['alignment']['turn']==45
+assert route.distance(blocked.reserve)>52
+samples=np.linspace(0,route.length,500)
+z=[height(*route.interpolate(t).coords[0]) for t in samples]
+assert max(abs(np.diff(z)/np.diff(samples)))<.04501

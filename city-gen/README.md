@@ -15,12 +15,25 @@ Python 3.11 or 3.12, Shapely with GEOS 3.12 or newer, and Blender 4.3 for the op
     python test_city.py
     python sheets.py sample
     python layers.py sample
+    python hierarchy_view.py sample
     python oblique.py sample
     python compare.py
     python region.py
     python stress.py
 
 The regression test checks the seed 42 default. The report scripts use the first accepted site. The section samples the raster across its rail axis. The oblique view draws local volumes from the same world, with a vertically exaggerated rail profile below. The buildings and rail passage are schematic.
+
+## Road hierarchy
+
+![Six stages of the road plan](docs/hierarchy.webp)
+
+1. Map water and reserve protected land and four open spaces before routing.
+2. Compare 23 straight east–west corridors by grading work, water crossings and proximity to the center. If needed, compare paired 45° or 90° turns with a 210 m radius. The design profile limits grade to 4.5%. The search uses a central bend location and fails explicitly if no candidate clears the reserves. Frontage streets follow the selected highway at 38 m offsets.
+3. Route branches toward district hubs. Assign fitted cells to the nearest branch tip. Hybrid mode rebuilds selected groups as Voronoi cells inside their original perimeter.
+4. Build district main streets along cell edges, then subdivide interiors with local grids and alleys. Street widths, orientations and parcel sizes vary across districts.
+5. Attach ground entrances for platforms only at highway, frontage or district main nodes. Junctions shared with minor roads are excluded. This restriction applies to connections, so ramps can cross over local streets.
+
+Use a fresh output directory for each run to avoid retaining PNGs from earlier sites.
 
 ## Highway and level exports
 

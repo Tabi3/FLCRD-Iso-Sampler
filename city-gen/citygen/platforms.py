@@ -26,14 +26,15 @@ def platforms(w, mesh, forbidden, spine):
     if not .65<=c.deck_scale<=1.6 or not 16<=c.deck_height<=36:
         raise ValueError('Use deck scale .65–1.6 and nominal height 16–36 m')
     rng=random.Random(f'podiums/{c.seed}')
-    nodes=sorted(w.graph())
+    from .hierarchy import access_nodes
+    nodes=access_nodes(w)
     used=[]
     sites=[]
     # A weighted random permutation biases the search toward the core. Include
     # terrain variation in the score. Test road access before committing.
     candidates=[]
     for j,(cell,_) in enumerate(mesh):
-        for p in [cell.centroid,cell.representative_point()]:
+        for p in [cell.centroid,cell.representative_point()]+[Point(.66*cell.centroid.x+.34*a,.66*cell.centroid.y+.34*b) for a,b in list(cell.exterior.coords)[:-1]]:
             x,y=p.coords[0]
             d=core_distance(c,x,y)
             variation=np.std([w.z(x+i,y+k) for i in (-120,0,120) for k in (-90,0,90)])
@@ -108,7 +109,7 @@ def platforms(w, mesh, forbidden, spine):
                 dx,dy=node[0]-start[0],node[1]-start[1]
                 along=(dx*co+dy*si)*sign
                 across=-dx*si+dy*co
-                if max(180,16*abs(z-node[2])+15)<along<640 and -along*.60<across<-9:
+                if max(180,16*abs(z-node[2])+15)<along<730 and -along*.60<across<-9:
                     options.append((along+abs(across),node))
             for _,node in sorted(options):
                 pts=[]

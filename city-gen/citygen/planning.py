@@ -4,7 +4,7 @@ from shapely import Polygon,LineString,box,union_all,Point,STRtree,segmentize
 from shapely.ops import polygonize
 from shapely.affinity import rotate
 from .terrain import prepare,HUBS,NAMES,AREAS
-from .topology import cells
+from .hierarchy import highway, districts
 from .networks import transit, viaducts
 from .platforms import platforms, core_distance
 
@@ -28,24 +28,26 @@ def plan(w):
         raise ValueError("Invalid core, terrace, occupancy or support settings")
     prepare(w)
     rng=random.Random(c.seed)
+    # Reserve public spaces before any road geometry exists.
+    w.open_space=union_all([Point(x*s,y*s).buffer(s*.03) for x,y in
+                            ((.35,.68),(.72,.34),(.58,.77),(.31,.24))]).difference(w.sensitive)
+    w.reserve=w.reserve.union(w.open_space)
+    w.sensitive=w.sensitive.union(w.open_space)
+    for i,g in enumerate(parts(w.open_space)):
+        polygon(w,f'open:{i}','park',g,reserved=True)
     for kind,shape in [('water',w.water),('protected',w.reserve),('forest',w.forest)]:
         for i,p in enumerate(parts(shape)):
             if p.area>100:
                 if kind=='water':w.add(f'water:{i}',kind,[(x,y,c.water_level) for x,y in list(p.exterior.coords)[:-1]],polygon=True)
                 else:polygon(w,f'{kind}:{i}',kind,p)
-    for i,(x,y) in enumerate(HUBS):
-        w.add(f'hub:{i}','district',[(x*s,y*s)],name=NAMES[i])
-    def district(x,y):return min(range(len(HUBS)),key=lambda k:math.dist(HUBS[k],(x/s,y/s)))
-    mesh=cells(c)
-    trunk=union_all([p.exterior for p,k in mesh])
-    trunk=trunk.intersection(box(25,25,s-25,s-25))
-    # Through boulevard and an orbital bypass tangent to the east.
-    spine=LineString([(s*t/140,s*(.43+.082*math.sin(t/140*5.1-.4)+.115*t/140)) for t in range(141)])
-    bypass=LineString([(s*(.81+.088*math.sin(t/140*math.pi)),s*t/140) for t in range(141)])
+    spine,profile=highway(w)
     frontage=[spine.offset_curve(k) for k in (-38,38)]
-    ties=[LineString([g.interpolate(t,normalized=True) for g in frontage]).segmentize(10)
-          for t in (.32,.56,.76)]
-    trunk=union_all([trunk,spine,bypass,*frontage,*ties])
+    hubs,branches,district,mesh=districts(w,spine)
+    for i,(x,y) in enumerate(hubs):
+        w.add(f'hub:{i}','district',[(x,y)],name=NAMES[i])
+    trunk=union_all([p.exterior for p,k in mesh]).intersection(box(25,25,s-25,s-25))
+    corridor=spine.buffer(37.98)
+    trunk=union_all([trunk.difference(corridor),*branches])
     avoid=w.sensitive.buffer(18)
     dry=trunk.difference(w.reserve.buffer(17))
     major=[]
@@ -61,11 +63,13 @@ def plan(w):
             candidate.setdefault(p,[]).append(g.length)
     circles=[]
     for p,arms in sorted(candidate.items(),key=lambda pair:-min(pair[1])):
-        if len(arms)>=3 and min(arms)>110 and Point(p).distance(avoid)>80 and all(Point(p).distance(g)>850 for g in circles):
+        if Point(p).distance(spine)>110 and len(arms)>=3 and min(arms)>110 and Point(p).distance(avoid)>80 and all(Point(p).distance(g)>850 for g in circles):
             circles.append(Point(p).buffer(rng.uniform(28,42),quad_segs=24))
             if len(circles)>=max(1,round(s/1400)):break
     rings=union_all(circles)
     majors=majors.difference(rings).union(rings.boundary) if circles else majors
+    majors=union_all([majors,spine,*frontage])
+    avoid=avoid.union(corridor)
     locals=[]
     alleys=[]
     for i,(cell,kind) in enumerate(mesh):
@@ -111,20 +115,28 @@ def plan(w):
         graph.add_edge(a,b)
         mid=line.interpolate(.5,normalized=True)
         width=types[tree.nearest(mid)]
-        if min(mid.distance(spine),mid.distance(bypass))<.03:width=24
-        role='highway' if mid.distance(spine)<.03 else 'frontage' if min(mid.distance(g) for g in frontage)<.03 else 'street'
-        records.append((a,b,line,10 if role=='frontage' else width,role))
+        d=district(mid.x,mid.y)
+        if width==19:width=[17,16,21,24,23,15,18][d]
+        elif width>=7:width=round(width*[.9,1,1.15,1.1,1.3,.86,1][d],1)
+        role='highway' if mid.distance(spine)<.03 else 'frontage' if min(mid.distance(g) for g in frontage)<.03 else 'district_main' if width>=15 else 'minor'
+        records.append((a,b,line,10 if role=='frontage' else 24 if role=='highway' else width,role))
     main=max(nx.connected_components(graph),key=len)
     roads=[]
     piersafe=[]
     for i,(a,b,line,width,role) in enumerate(records):
         if a not in main:continue
-        one=width==7 and rng.random()<.45
-        pts=list(segmentize(line,16).coords)
+        one=role=="minor" and width<=7 and rng.random()<.45
         bridge=line.intersects(w.water)
-        if line.distance(w.water)<100:
-            pts=[(x,y,max(w.z(x,y),c.water_level+5-.085*Point(x,y).distance(w.water))) for x,y in pts]
-        w.add(f'road:{i}','road',pts,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=bridge,road_class=role)
+        if role in ('district_main','frontage') and line.length>80:
+            from shapely.ops import substring
+            count=math.ceil(line.length/70)
+        else:count=1
+        for part in range(count):
+            section=substring(line,part/count,(part+1)/count,normalized=True) if count>1 else line
+            pts3=[(x,y,profile(x,y) if Point(x,y).distance(spine)<.03 else
+                   max(w.z(x,y),c.water_level+5-.085*Point(x,y).distance(w.water)))
+                   for x,y in segmentize(section,16).coords]
+            w.add(f'road:{i}:{part}','road',pts3,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=bridge,road_class=role,branch=role=="district_main" and any(g.distance(line.centroid)<.03 for g in branches),district=district(*line.centroid.coords[0]))
         roads.append(line)
         piersafe.append(line.buffer(width/2+4,quad_segs=3))
     transit(w,spine,None)
