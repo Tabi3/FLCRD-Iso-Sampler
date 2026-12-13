@@ -29,8 +29,9 @@ from citygen.divisions import divisions
 probe=World.create(w.config)
 prepare(probe)
 probe.open_space=union_all([Polygon(f['points']) for f in w.select() if f.get('reserved')])
-probe.reserve=probe.reserve.union(probe.open_space)
-probe.sensitive=probe.sensitive.union(probe.open_space)
+from shapely import get_parts,box
+probe.reserve=union_all([box(*g.bounds) for g in get_parts(probe.reserve.union(probe.open_space))])
+probe.sensitive=probe.water.union(probe.reserve)
 axis,_=highway(probe)
 routes=local_routes(probe,axis)
 faces=divisions(w.config.size_m,axis,routes,probe.sensitive.buffer(24).buffer(-3).simplify(2))
@@ -173,9 +174,9 @@ for host in ('highway','local_highway'):
             sky.add_edge(tuple(f['points'][0]),tuple(f['points'][-1]))
     assert nx.is_connected(sky)
     assert len(set(sky)&set(network))==2
-# Seed 42 now crosses at 70 degrees. Verify the skyway follows that bearing.
+# Verify the skyway follows the selected bearing.
 local=union_all([LineString([p[:2] for p in f['points']]) for f in roads if f['road_class']=='local_highway'])
-assert local.bounds[2]-local.bounds[0]>500
+assert local.hausdorff_distance(routes[0])<.02
 for f in w.select():
     if f.get('host')=='local_highway':
         assert all(Point(p).distance(local)<.02 for p in f['points'])
@@ -196,3 +197,19 @@ stations=sorted(f['station'] for f in w.select() if 'station' in f)
 assert len(stations)>len(routes)
 assert all(b-a>=179.98 for a,b in zip(stations,stations[1:]))
 assert any(f.get('connector') and f['bridge'] for f in roads)
+
+
+bounds=union_all([footprint(f) for f in w.select() if f['kind']=='protected_bounds'])
+assert bounds.buffer(.001).covers(reserved)
+assert bounds.symmetric_difference(probe.reserve).area<1
+assert not (mask('road') & mask('protected_bounds')).any()
+for f in roads:
+    assert LineString(f['points']).distance(bounds)>f['width']/2,f['id']
+assert all(cell.disjoint(bounds) for cell in cells)
+
+# Without the reserved park boxes, the same terrain admits a diagonal route.
+diagonal=World.create(w.config)
+prepare(diagonal)
+diagonal.open_space=Polygon()
+diagonal_axis,_=highway(diagonal)
+assert any(g.bounds[2]-g.bounds[0]>500 for g in local_routes(diagonal,diagonal_axis))

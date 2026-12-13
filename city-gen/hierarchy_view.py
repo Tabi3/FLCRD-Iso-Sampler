@@ -24,6 +24,9 @@ for i,label in enumerate(['Reserved land','Intercity and local highways','Divisi
     for f in w.select():
         k=f['kind']
         role=f.get('road_class')
+        if i in (0,2) and k=='protected_bounds':
+            pen.rectangle([(f['bounds'][0]*r,n-f['bounds'][3]*r),
+                           (f['bounds'][2]*r,n-f['bounds'][1]*r)],outline='#bbdf9b',width=4)
         if i in (0,2) and k in ('protected','water'):draw(f,'75ab7f' if k=='protected' else '498dc0')
         if i in (1,2) and role in ('highway','frontage'):draw(f,'ffcf71' if role=='highway' else 'ef8859',10 if role=='highway' else 4)
         if i in (1,2) and role=='local_highway':draw(f,'fa8058',9)

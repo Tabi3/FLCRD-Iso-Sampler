@@ -36,7 +36,7 @@ for f in json.load(open(args[0])):
             faces.extend([[i,i+n,(i+1)%n+n,(i+1)%n] for i in range(n)])
         obj=mesh(name,pts,faces,k)
         if k=='plot' and not f.get('occupied',True):obj.color=(.34,.42,.24,1)
-        if k in ('cell','alignment'):obj.hide_viewport=True; obj.hide_render=True
+        if k in ('cell','alignment','protected_bounds'):obj.hide_viewport=True; obj.hide_render=True
         if f.get('detailed'):obj.display_type='WIRE'
         if k=='deck':
             solid=obj.modifiers.new('Deck slab','SOLIDIFY')

@@ -27,7 +27,7 @@ The regression test checks the seed 42 default. The report scripts use the first
 
 ![Six stages of the road plan](docs/hierarchy.webp)
 
-1. Map water and reserve protected land and four open spaces before routing.
+1. Map water and reserve protected land and four open spaces before routing. Each connected reserve has an axis-aligned bounding box. Highway selection, perimeter roads and cell fitting use the boxes. Water keeps its shoreline. The original boundaries remain in protected_mask.png. Use protected_bounds_mask.png for the rectangular exclusions or levels/protected_bounds.png to compare both.
 2. Compare 23 straight east–west corridors by grading work, water crossings and proximity to the center. If needed, compare paired 45° or 90° turns with a 210 m radius. The design profile limits grade to 4.5%. The search uses a central bend location and fails explicitly if no candidate clears the reserves. Frontage streets follow the selected highway at 38 m offsets.
 3. Form district polygons from the frontage roads, local highways, map edge and perimeter roads around water, protected areas and reserved parks. Fit each polygon separately using its own orientation, spacing and seed. Hybrid mode uses local Voronoi patches or a single layout for smaller divisions. The cell layer excludes the highway corridor and reserved land.
 4. Reconcile the fitted roads at shared boundaries. Keep major approaches 75 m from fixed corners. Align close opposing arms when feasible and reject competing approaches within 70 m. Add crossings between frontage roads with at least 180 m between highway junctions. Short bridges up to 185 m reconnect opposite banks. The preview highlights these connectors in gold.

@@ -22,7 +22,7 @@ def render(w,folder,n=1536):
     base=resize(w.base)
     def pixel(p):return (round(p[0]/m-.5),round(n-.5-p[1]/m))
     def blank():return Image.new('I',(n,n))
-    images={k:blank() for k in ['skyway','sky_link','service','frontage','highway','local_highway','boundary','local_skyway','bent','vacant','express','plot','cell','park','forest','stadium','arena','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
+    images={k:blank() for k in ['skyway','sky_link','service','frontage','highway','local_highway','boundary','local_skyway','bent','vacant','express','plot','cell','park','forest','stadium','arena','protected_bounds','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
     pens={k:ImageDraw.Draw(v) for k,v in images.items()}
     heights={k:np.zeros_like(z) for k in ['skyway','sky_link','service','express','deck','upper_street','deck_ramp','metro_a','metro_b','tram','regional_train','sewer','support','building','upper_building','road','lot']}
     # Exact longitudinal projection per segment inside the width of each curve.
@@ -157,6 +157,7 @@ def render(w,folder,n=1536):
         layer(key,[(key,color)])
     for key,color in [('local_highway','eb9254'),('boundary','4faaa2'),('local_skyway','885bdb')]:
         layer(key,[(key,color)])
+    layer('protected_bounds',[('protected_bounds','8cc5a2'),('protected','327d5d')])
     layer('highway',[('highway','183c5c'),('frontage','d29239')])
     layer('podiums',[('support','9a5944'),('service','ffae53')])
     layer('skyway',[('skyway','ba4a81'),('local_skyway','885bdb'),('sky_link','ed7139')])

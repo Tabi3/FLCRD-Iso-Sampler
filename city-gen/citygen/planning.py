@@ -41,6 +41,13 @@ def plan(w):
             if p.area>100:
                 if kind=='water':w.add(f'water:{i}',kind,[(x,y,c.water_level) for x,y in list(p.exterior.coords)[:-1]],polygon=True)
                 else:polygon(w,f'{kind}:{i}',kind,p)
+    # Keep the actual terrain mask and the planning setbacks separate.
+    # Envelope each component independently so gaps between reserves stay usable.
+    boxes=[box(*g.bounds) for g in parts(w.reserve)]
+    for i,g in enumerate(boxes):
+        polygon(w,f'protected_bounds:{i}','protected_bounds',g)
+    w.reserve=union_all(boxes)
+    w.sensitive=w.water.union(w.reserve)
     spine,profile=highway(w)
     frontage=[spine.offset_curve(k) for k in (-38,38)]
     routes=local_routes(w,spine)
