@@ -4,7 +4,8 @@ from shapely import Polygon,LineString,box,union_all,Point,STRtree,segmentize
 from shapely.ops import polygonize
 from shapely.affinity import rotate
 from .terrain import prepare,AREAS
-from .hierarchy import highway, districts, local_routes
+from .hierarchy import highway, local_routes
+from .divisions import districts, node_borders, space_minor_streets
 from .networks import transit, viaducts
 from .platforms import platforms, core_distance
 
@@ -47,20 +48,9 @@ def plan(w):
     # A shared clipping edge lets every incoming street node into the rim.
     exclusion=w.sensitive.buffer(24).buffer(-3).simplify(2)
     rim=exclusion.boundary.intersection(frame)
-    edges,through,district,mesh=districts(w,spine,routes,exclusion)
+    majors,district,mesh,borders=districts(w,spine,routes,exclusion)
     corridor=spine.buffer(37.98)
-    trunk=edges.intersection(box(25,25,s-25,s-25)).difference(corridor)
     avoid=exclusion
-    majors=union_all([trunk,*through]).difference(exclusion)
-    # Restore only complete, short spans between opposite perimeter nodes.
-    spans=[]
-    for span in parts(trunk.intersection(exclusion)):
-        if span.length>185 or span.distance(spine)<250 or span.distance(w.reserve)<18:continue
-        if not span.crosses(w.water) or span.distance(frame.boundary)<30:continue
-        if any(Point(p).distance(rim)>.001 for p in (span.coords[0],span.coords[-1])):continue
-        if any(span.distance(other)<400 for other in spans):continue
-        spans.append(span)
-    majors=union_all([majors,*spans])
     candidate={}
     for g in parts(majors):
         for p in (g.coords[0],g.coords[-1]):
@@ -73,8 +63,18 @@ def plan(w):
             if len(circles)>=max(1,round(s/1400)):break
     rings=union_all(circles)
     majors=majors.difference(rings).union(rings.boundary) if circles else majors
-    majors=union_all([majors,spine,*frontage,*routes,rim])
+    internal=list(parts(majors))
+    dividers=[spine,*frontage,*routes,rim]
+    majors=union_all([majors,*dividers])
     avoid=avoid.union(corridor)
+    ports=[Point(p) for g in parts(majors) for p in (g.coords[0],g.coords[-1])
+           if Point(p).distance(borders)<.04]
+    def clear_access(line):
+        if line.distance(borders)<25 and line.length<60:return False
+        ends=[Point(p) for p in (line.coords[0],line.coords[-1]) if Point(p).distance(borders)<.04]
+        if any(q.distance(p)<40 for q in ends for p in ports):return False
+        ports.extend(ends)
+        return True
     locals=[]
     alleys=[]
     for i,(cell,kind) in enumerate(mesh):
@@ -84,7 +84,7 @@ def plan(w):
         a,b=max(zip(edges,edges[1:]),key=lambda pair:math.dist(*pair))
         theta=(math.degrees(math.atan2(b[1]-a[1],b[0]-a[0]))+45)%90-45
         theta+=rng.uniform(-4,4)
-        polygon(w,f'cell:{i}','cell',cell,layout=kind,district=d,angle=theta)
+        polygon(w,f'cell:{i}','cell',cell,holes=[list(h.coords) for h in cell.interiors],layout=kind,district=d,angle=theta)
         pitch=c.block*[.8,1.25,1.05,.88,1.43,.86,1.16][d%len(AREAS)]
         local=rotate(cell,-theta,origin=(x,y))
         a,b,A,B=local.bounds
@@ -101,15 +101,17 @@ def plan(w):
                     if g.interpolate(.5,normalized=True).distance(cell.boundary)<22:continue
                     p,q=g.coords[0],g.coords[-1]
                     if rng.random()<.115 and Point(q).distance(rim)>1:q=g.interpolate(.71,normalized=True).coords[0]
-                    locals.append(LineString([p,q]))
+                    if clear_access(LineString([p,q])):locals.append(LineString([p,q]))
+    locals=space_minor_streets(locals,borders)
     # Subdivide occasional full blocks with a narrow service street.
     for face in polygonize(union_all([majors,*locals],grid_size=.01)):
         if not 8500<face.area<34000 or rng.random()>c.alleys:continue
         x,y=face.centroid.coords[0]
         a=rotate(LineString([(x-250,y),(x+250,y)]),rng.uniform(-27,27),origin=(x,y))
         for g in parts(face.intersection(a)):
-            if g.length>58 and not g.intersects(avoid) and not g.intersects(rings.buffer(8)):alleys.append(g)
-    sources=[*parts(majors),*locals,*alleys]
+            if g.length>58 and g.distance(borders)>=35 and not g.intersects(avoid) and not g.intersects(rings.buffer(8)) and clear_access(g):alleys.append(g)
+    fixed=node_borders(internal+locals+alleys,dividers)
+    sources=[*internal,*fixed,*locals,*alleys]
     types=[19]*(len(sources)-len(locals)-len(alleys))+[rng.choice([7,9,10]) for g in locals]+[3.6]*len(alleys)
     tree=STRtree(sources)
     graph=nx.Graph()
@@ -134,7 +136,7 @@ def plan(w):
     roads=[]
     piersafe=[]
     for i,(a,b,line,width,role) in enumerate(records):
-        if a not in main:continue
+        if a not in main or (line.length<.1 and min(graph.degree(a),graph.degree(b))==1):continue
         one=role=="minor" and width<=7 and rng.random()<.45
 
         if role in ('district_main','frontage') and line.length>80:
@@ -146,7 +148,9 @@ def plan(w):
             pts3=[(x,y,profile(x,y) if Point(x,y).distance(spine)<.03 else
                    max(w.z(x,y),c.water_level+5-.085*Point(x,y).distance(w.water)))
                    for x,y in segmentize(section,16).coords]
-            w.add(f'road:{i}:{part}','road',pts3,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=section.intersects(w.water),road_class=role,district=district(*line.centroid.coords[0]))
+            w.add(f'road:{i}:{part}','road',pts3,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=section.intersects(w.water),
+                  connector=role=="district_main" and (line.intersects(w.water) or line.centroid.distance(spine)<38),
+                  road_class=role,district=district(*line.centroid.coords[0]))
         roads.append(line)
         piersafe.append(line.buffer(width/2+4,quad_segs=3))
     transit(w,spine,None)

@@ -1,13 +1,8 @@
 """Reserve first, then choose a through alignment and intersection districts."""
 import math
-from bisect import bisect_right
-from shapely.ops import split
-from shapely import STRtree
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
-from shapely import LineString, Point, MultiPoint, voronoi_polygons, union_all
-from .terrain import NAMES
-from .topology import cells
+from shapely import LineString, Point
 
 
 def alignment(s, y, turn=0, sign=1, radius=210):
@@ -84,52 +79,6 @@ def local_routes(w,spine):
                 choices.append((score,line))
         if choices:routes.append(min(choices,key=lambda item:item[0])[1])
     return routes
-
-
-def districts(w,spine,routes,exclusion):
-    """Use real through streets at the highway as division points."""
-    c=w.config
-    base=cells(c)
-    edges=union_all([p.exterior for p,_ in base])
-    crossings=[line.intersection(spine) for line in routes]
-    through=[]
-    for g in edges.geoms:
-        hit=g.intersection(spine)
-        if hit.geom_type!='Point' or hit.is_empty:continue
-        if min(hit.x,c.size_m-hit.x)<80 or hit.distance(exclusion)<60:continue
-        if any(hit.distance(q)<85 for q in crossings):continue
-        # Keep the actual cell edge across both frontage streets.
-        if min(Point(p).distance(spine) for p in (g.coords[0],g.coords[-1]))<40:continue
-        crossings.append(hit)
-        through.append(g.intersection(spine.buffer(40)))
-    stations=sorted(spine.project(q) for q in crossings)
-    for i,t in enumerate(stations):
-        w.add(f'junction:{i}','junction',[spine.interpolate(t).coords[0]],station=t)
-    mesh=base
-    for axis in [spine,*routes]:
-        mesh=[(piece,k) for p,k in mesh for piece in split(p,axis).geoms if piece.area>.01]
-    # Group entire faces so dividers continue along fitted streets inland.
-    groups={}
-    numbers={}
-    ids=[]
-    for p,k in mesh:
-        q=p.representative_point()
-        t=spine.project(q)
-        contact=p.intersection(spine)
-        station=spine.project(contact.interpolate(.5,normalized=True)) if contact.length else t
-        key=(bisect_right(stations,station),q.y>spine.interpolate(t).y)
-        ids.append(numbers.setdefault(key,len(numbers)))
-        groups.setdefault(key,[]).append(p)
-    for i,faces in enumerate(groups.values()):
-        q=max(faces,key=lambda p:p.difference(exclusion).area).difference(exclusion)
-        if q.is_empty:continue
-        name=NAMES[i%len(NAMES)]
-        if i>=len(NAMES):name+=f' {1+i//len(NAMES)}'
-        w.add(f'hub:{i}','district',[q.representative_point().coords[0]],name=name,district=i)
-    tree=STRtree([p for p,k in mesh])
-    def district(x,y):
-        return ids[tree.nearest(Point(x,y))]
-    return edges,through,district,mesh
 
 
 def access_nodes(w):

@@ -22,8 +22,26 @@ assert np.nanmax(abs(a['deck']-a['deck_ramp']))<.01
 for k in a.files:
     if k not in ('terrain','base','cut_fill'):
         assert np.array_equal(np.isfinite(a[k]),mask(k)),k
-cells=[Polygon([p[:2] for p in f['points']]) for f in w.select() if f['kind']=='cell']
-assert abs(union_all(cells).area-9000000)<1
+# Reconstruct the land divisions independently of any cell layout.
+from citygen.terrain import prepare
+from citygen.hierarchy import highway,local_routes
+from citygen.divisions import divisions
+probe=World.create(w.config)
+prepare(probe)
+probe.open_space=union_all([Polygon(f['points']) for f in w.select() if f.get('reserved')])
+probe.reserve=probe.reserve.union(probe.open_space)
+probe.sensitive=probe.sensitive.union(probe.open_space)
+axis,_=highway(probe)
+routes=local_routes(probe,axis)
+faces=divisions(w.config.size_m,axis,routes,probe.sensitive.buffer(24).buffer(-3).simplify(2))
+cells=[]
+for f in w.select():
+    if f['kind']!='cell':continue
+    cell=Polygon([p[:2] for p in f['points']],f.get('holes',[]))
+    assert faces[f['district']].buffer(.03).covers(cell),f['id']
+    cells.append(cell)
+assert union_all(faces).symmetric_difference(union_all(cells)).area<250
+assert len(faces)==sum(f['kind']=='district' for f in w.select())
 adj=Counter(p for g in union_all([c.exterior for c in cells],grid_size=.01).geoms for p in (g.coords[0],g.coords[-1]))
 tests['internal_degrees']=dict(Counter(v for p,v in adj.items() if min(*p,3000-p[0],3000-p[1])>1))
 tests['features']=dict(Counter(f['kind'] for f in w.select()))
@@ -162,3 +180,19 @@ for f in w.select():
     if f.get('host')=='local_highway':
         assert all(Point(p).distance(local)<.02 for p in f['points'])
 assert all(footprint(f).distance(local)>24.98 for f in w.select() if f['kind']=='deck')
+
+# Check the real street graph after rounding and splitting the approaches.
+dividers=union_all([LineString(f['points']) for f in roads
+                    if f['road_class'] in ('boundary','frontage','local_highway')])
+for p,degree in network.degree:
+    if Point(p).distance(dividers)>.03:continue
+    if degree==1:
+        assert min(*p[:2],3000-p[0],3000-p[1])<.01
+    if degree>=3:
+        for q in network[p]:
+            if network.degree(q)>=3:
+                assert math.dist(p[:2],q[:2])>=34.98,(p,q)
+stations=sorted(f['station'] for f in w.select() if 'station' in f)
+assert len(stations)>len(routes)
+assert all(b-a>=179.98 for a,b in zip(stations,stations[1:]))
+assert any(f.get('connector') and f['bridge'] for f in roads)

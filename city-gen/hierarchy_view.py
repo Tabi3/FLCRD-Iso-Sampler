@@ -16,7 +16,7 @@ def draw(f,color,weight=0):
     p=[(x*r,n-y*r) for x,y,z in f['points']]
     if weight:pen.line(p,fill='#'+color,width=weight)
     else:pen.polygon(p,fill='#'+color)
-for i,label in enumerate(['Reserved land','Intercity and local highways','Crossings and districts','Main and perimeter roads','Minor grids and alleys','Skyway and platform access']):
+for i,label in enumerate(['Reserved land','Intercity and local highways','Divisions and fitted streets','Interdistrict connections','Minor grids and alleys','Skyway and platform access']):
     if i==2:
         for f in w.select():
             if f['kind']=='cell':
@@ -27,11 +27,12 @@ for i,label in enumerate(['Reserved land','Intercity and local highways','Crossi
         if i in (0,2) and k in ('protected','water'):draw(f,'75ab7f' if k=='protected' else '498dc0')
         if i in (1,2) and role in ('highway','frontage'):draw(f,'ffcf71' if role=='highway' else 'ef8859',10 if role=='highway' else 4)
         if i in (1,2) and role=='local_highway':draw(f,'fa8058',9)
-        if i==2 and 'station' in f and k=='junction':
+        if i==3 and 'station' in f and k=='junction':
             a,b,_=f['points'][0]
             pen.ellipse((a*r-10,n-b*r-10,a*r+10,n-b*r+10),fill='#f9b469')
-        if i==3 and role=='boundary':draw(f,'69e0ce',6)
-        if i==3 and role=='district_main':draw(f,'d0ece3',5)
+        if i==2 and role=='boundary':draw(f,'69e0ce',6)
+        if i==2 and role=='district_main' and not f.get('connector'):draw(f,'d0ece3',5)
+        if i==3 and f.get('connector'):draw(f,'ffbc59',10)
         if i==4 and role=='minor':draw(f,'759598',2)
         if i==5 and k=='deck':draw(f,'2aaa94')
         if i==5 and k in ('service','skyway','sky_link','deck_ramp'):draw(f,'fcbb80' if k=='service' else 'be9aff' if f.get('host')=='local_highway' else 'f78eac',7)
