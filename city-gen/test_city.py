@@ -23,14 +23,13 @@ for k in a.files:
     if k not in ('terrain','base','cut_fill'):
         assert np.array_equal(np.isfinite(a[k]),mask(k)),k
 # Reconstruct the land divisions independently of any cell layout.
-from citygen.terrain import prepare
+from citygen.terrain import prepare,reserve_mask,reserve_shape
 from citygen.hierarchy import highway,local_routes
 from citygen.divisions import divisions
 probe=World.create(w.config)
 prepare(probe)
-probe.open_space=union_all([Polygon(f['points']) for f in w.select() if f.get('reserved')])
 from shapely import get_parts,box
-probe.reserve=union_all([box(*g.bounds) for g in get_parts(probe.reserve.union(probe.open_space))])
+probe.reserve=union_all([reserve_shape(g,w.config.reserve_blend) for g in get_parts(probe.reserve)])
 probe.sensitive=probe.water.union(probe.reserve)
 axis,_=highway(probe)
 routes=local_routes(probe,axis)
@@ -132,13 +131,12 @@ for turn in (45,90):
     assert abs(angles.max()-turn)<.01 and abs(np.diff(angles)).max()<1.01
 
 # Opposed exclusions leave no straight crossing.
-from citygen.terrain import prepare
+from citygen.terrain import prepare,reserve_mask,reserve_shape
 from citygen.hierarchy import highway
 from shapely import box
 blocked=World.create()
 prepare(blocked)
 blocked.reserve=box(50,0,160,1550).union(box(2840,1450,2950,3000))
-blocked.open_space=Polygon()
 route,height=highway(blocked)
 assert blocked.entities['alignment']['turn']==45
 assert route.distance(blocked.reserve)>52
@@ -207,9 +205,21 @@ for f in roads:
     assert LineString(f['points']).distance(bounds)>f['width']/2,f['id']
 assert all(cell.disjoint(bounds) for cell in cells)
 
-# Without the reserved park boxes, the same terrain admits a diagonal route.
-diagonal=World.create(w.config)
-prepare(diagonal)
-diagonal.open_space=Polygon()
-diagonal_axis,_=highway(diagonal)
-assert any(g.bounds[2]-g.bounds[0]>500 for g in local_routes(diagonal,diagonal_axis))
+# Ordinary parks no longer become protected parcels.
+candidate=np.zeros((100,100),bool)
+candidate[:4,5:15]=True
+candidate[25:30,25:30]=True
+candidate[20:80,50:60]=True
+kept=reserve_mask(candidate)
+assert kept[1,8] and kept[55,55] and not kept[27,27]
+assert not any(f.get('reserved') for f in w.select() if f['kind']=='park')
+assert any(g.bounds[2]-g.bounds[0]>500 for g in routes)
+shape=Polygon([(0,0),(60,0),(0,100)])
+assert reserve_shape(shape,0).equals(shape)
+assert reserve_shape(shape,1).equals(shape.envelope)
+for fraction in (.1,.35,.7):
+    limit=reserve_shape(shape,fraction)
+    assert limit.covers(shape) and shape.envelope.covers(limit)
+    assert abs(limit.area-(shape.area+fraction*(shape.envelope.area-shape.area)))<.1
+for key in ('road','tram','regional_train','express','skyway','deck_ramp','service','sky_link','upper_street'):
+    assert not (mask(key)&mask('protected_bounds')).any(),key

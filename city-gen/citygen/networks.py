@@ -21,11 +21,21 @@ def transit(w,grid,n):
             a=pts[0]
             w.add(f'station:{i}:{j}','station',[a],width=10)
             w.add(f'link:{i}:{j}','station_access',[near(*a[:2]),a],'walk',2)
+    # Shift the whole regional corridor inland until the track clears reserves.
+    from shapely import LineString
+    def track(t,offset):
+        return s*(.985-offset-.11*math.sin(math.pi*t)**2),s*t
+    for step in range(35):
+        offset=.025*step
+        path=LineString([track(t/120,offset) for t in range(121)])
+        if w.reserve.is_empty or path.distance(w.reserve)>15:break
+    else:
+        offset=None
     def regional(t):
-        x,y=s*(.985-.11*math.sin(math.pi*t)**2),s*t
+        x,y=track(t,offset)
         u=min(1,max(0,(t-.09)/.3))
         return x,y,w.z(x,y)+16*u*u*(3-2*u)
-    for j in range(12):
+    for j in range(12 if offset is not None else 0):
         pts=[regional((j+k/10)/12) for k in range(11)]
         w.add(f'regional:{j}','regional_train',pts,'train',6)
         if j in (1,6,10):

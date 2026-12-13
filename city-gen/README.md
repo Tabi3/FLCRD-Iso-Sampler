@@ -27,9 +27,9 @@ The regression test checks the seed 42 default. The report scripts use the first
 
 ![Six stages of the road plan](docs/hierarchy.webp)
 
-1. Map water and reserve protected land and four open spaces before routing. Each connected reserve has an axis-aligned bounding box. Highway selection, perimeter roads and cell fitting use the boxes. Water keeps its shoreline. The original boundaries remain in protected_mask.png. Use protected_bounds_mask.png for the rectangular exclusions or levels/protected_bounds.png to compare both.
+1. Map water and terrain reserves. Keep components touching the map edge and interior barriers occupying at least 4% of the map and spanning at least 35% of its width or height. Explicit masks bypass this size filter. Ordinary parks are assigned within blocks after street planning.
 2. Compare 23 straight east–west corridors by grading work, water crossings and proximity to the center. If needed, compare paired 45° or 90° turns with a 210 m radius. The design profile limits grade to 4.5%. The search uses a central bend location and fails explicitly if no candidate clears the reserves. Frontage streets follow the selected highway at 38 m offsets.
-3. Form district polygons from the frontage roads, local highways, map edge and perimeter roads around water, protected areas and reserved parks. Fit each polygon separately using its own orientation, spacing and seed. Hybrid mode uses local Voronoi patches or a single layout for smaller divisions. The cell layer excludes the highway corridor and reserved land.
+3. Form district polygons from the frontage roads, local highways, map edge and perimeter roads around water and protected areas. Fit each polygon separately using its own orientation, spacing and seed. Hybrid mode uses local Voronoi patches or a single layout for smaller divisions. The cell layer excludes the highway corridor and reserved land.
 4. Reconcile the fitted roads at shared boundaries. Keep major approaches 75 m from fixed corners. Align close opposing arms when feasible and reject competing approaches within 70 m. Add crossings between frontage roads with at least 180 m between highway junctions. Short bridges up to 185 m reconnect opposite banks. The preview highlights these connectors in gold.
 5. Subdivide each resulting cell into minor streets and alleys. Filter minor junctions within the final 35 m of an approach. The exported road graph uses shared XYZ endpoints at connections.
 6. Attach ground entrances for platforms only at highway, frontage or district main nodes. Junctions shared with minor roads are excluded. This restriction applies to connections, so ramps can cross over local streets.
@@ -39,6 +39,14 @@ Use `--local-highways 2` to request two cross-town highways. The default is one 
 The intercity road class remains `highway`. The new classes are `local_highway` and `boundary`. Skyways identify their road class in `host`. The aligned overlays include `local_highway.png`, `local_skyway.png` and `boundary.png`. Use the curve data for stacked skyway elevations at a single pixel.
 
 Use a fresh output directory for each run to avoid retaining PNGs from earlier sites.
+
+## Reserve shape
+
+![Outline, default blend and rectangle](docs/reserves.webp)
+
+Use `python demo.py --reserve-blend .35` to fill 35% of the gap in area between each outer outline and its axis-aligned rectangle. The planner grows the outline within that rectangle. Zero follows the outline and one uses the entire box. Road setbacks apply outside this shape. Compare three seed 42 plans with `python reserve_view.py`.
+
+Use `protected_mask.png` for terrain protection, `protected_bounds_mask.png` for the planning exclusion and `levels/protected_bounds.png` for both. Validation checks full widths of roads, skyways, ramps, service routes, upper streets, tram, express and regional track against the planning exclusion. The regional line shifts inland or is omitted if no candidate clears the reserves. Underground systems have independent alignments and may pass below protected land.
 
 ## Highway and level exports
 

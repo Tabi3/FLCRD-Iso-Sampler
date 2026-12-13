@@ -3,7 +3,7 @@ import networkx as nx
 from shapely import Polygon,LineString,box,union_all,Point,STRtree,segmentize
 from shapely.ops import polygonize
 from shapely.affinity import rotate
-from .terrain import prepare,AREAS
+from .terrain import prepare,AREAS,reserve_shape
 from .hierarchy import highway, local_routes
 from .divisions import districts, node_borders, space_minor_streets
 from .networks import transit, viaducts
@@ -29,24 +29,16 @@ def plan(w):
         raise ValueError("Invalid core, terrace, occupancy or support settings")
     prepare(w)
     rng=random.Random(c.seed)
-    # Reserve public spaces before any road geometry exists.
-    w.open_space=union_all([Point(x*s,y*s).buffer(s*.03) for x,y in
-                            ((.35,.68),(.72,.34),(.58,.77),(.31,.24))]).difference(w.sensitive)
-    w.reserve=w.reserve.union(w.open_space)
-    w.sensitive=w.sensitive.union(w.open_space)
-    for i,g in enumerate(parts(w.open_space)):
-        polygon(w,f'open:{i}','park',g,reserved=True)
     for kind,shape in [('water',w.water),('protected',w.reserve),('forest',w.forest)]:
         for i,p in enumerate(parts(shape)):
             if p.area>100:
                 if kind=='water':w.add(f'water:{i}',kind,[(x,y,c.water_level) for x,y in list(p.exterior.coords)[:-1]],polygon=True)
                 else:polygon(w,f'{kind}:{i}',kind,p)
     # Keep the actual terrain mask and the planning setbacks separate.
-    # Envelope each component independently so gaps between reserves stay usable.
-    boxes=[box(*g.bounds) for g in parts(w.reserve)]
-    for i,g in enumerate(boxes):
+    limits=[reserve_shape(g,c.reserve_blend) for g in parts(w.reserve)]
+    for i,g in enumerate(limits):
         polygon(w,f'protected_bounds:{i}','protected_bounds',g)
-    w.reserve=union_all(boxes)
+    w.reserve=union_all(limits)
     w.sensitive=w.water.union(w.reserve)
     spine,profile=highway(w)
     frontage=[spine.offset_curve(k) for k in (-38,38)]

@@ -99,7 +99,7 @@ def platforms(w, mesh, forbidden, spine, local_routes=()):
                 lengths=[(c.size_m-q if a>0 else -q)/a for q,a in
                          [(x,direction*co),(y,direction*si)] if abs(a)>1e-8]
                 ends.append(min(lengths)-2)
-            if min(ends)<L+450:
+            if min(ends)<L+450 or LineString([xy(-ends[0],0),xy(ends[1],0)]).distance(w.reserve)<12:
                 continue
         approaches=[]
         lane=-18*scale

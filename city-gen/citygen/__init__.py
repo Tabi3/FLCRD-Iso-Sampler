@@ -33,6 +33,7 @@ class WorldConfig:
     deck_scale:float=1.0
     sites:int=3
     mask:str=""
+    reserve_blend:float=.35
     water_level:float=-9.0
     alleys:float=.19
 
@@ -91,8 +92,13 @@ class World:
         return build(self,self.entities['plot:'+str(building_id).removeprefix('building:')],True)
     def validate(self):
         g=self.graph()
+        from shapely import Polygon,LineString,union_all
+        bounds=union_all([Polygon(f['points']) for f in self.select() if f['kind']=='protected_bounds'])
         errors=[]
         for f in self.select():
+            if f['kind'] in ('road','skyway','deck_ramp','sky_link','service','upper_street',
+                             'tram','regional_train','express') and LineString(f['points']).distance(bounds)<=f['width']/2:
+                errors.append(f['id']+' intersects a reserve')
             if f['kind']=='room' and not nx.has_path(g,tuple(round(v,4) for v in f['center']),tuple(round(v,4) for v in self.entities[f['building']]['entrance'])):errors.append(f['id'])
         return dict(errors=errors,entities=len(self.entities),walk_components=nx.number_weakly_connected_components(g))
     def save(self,path):

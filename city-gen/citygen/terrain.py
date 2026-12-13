@@ -14,6 +14,36 @@ def outlines(a,s):
     return union_all([Polygon(v[:k[1]],[v[i:j] for i,j in zip(k[1:],k[2:])]).buffer(0)
                       for v,k in zip(rings,offsets)]).simplify(3)
 
+def reserve_mask(candidate):
+    """Keep edge terrain and major interior barriers, before user overrides."""
+    labels,count=nd.label(candidate)
+    keep=np.zeros(count+1,dtype=bool)
+    areas=np.bincount(labels.ravel())
+    for i,(rows,cols) in enumerate(nd.find_objects(labels),1):
+        h,w=candidate.shape
+        edge=rows.start==0 or cols.start==0 or rows.stop==h or cols.stop==w
+        span=max((rows.stop-rows.start)/h,(cols.stop-cols.start)/w)
+        keep[i]=edge or (areas[i]>=candidate.size*.04 and span>=.35)
+    return keep[labels]
+
+
+def reserve_shape(g,blend):
+    """Fill a fraction of the unused envelope area, growing from the outline."""
+    if not 0<=blend<=1:raise ValueError('reserve_blend must be between 0 and 1')
+    outline=Polygon(g.exterior)
+    if blend==0:return outline
+    bounds=box(*outline.bounds)
+    if blend==1 or bounds.area==outline.area:return bounds
+    target=outline.area+blend*(bounds.area-outline.area)
+    low,high=0,bounds.length/2
+    for _ in range(20):
+        radius=(low+high)/2
+        expanded=outline.buffer(radius).intersection(bounds)
+        if expanded.area<target:low=radius
+        else:high=radius
+    return Polygon(expanded.exterior)
+
+
 def prepare(w):
     c=w.config
     s=c.size_m
@@ -35,6 +65,7 @@ def prepare(w):
     ground=np.where(cut,np.minimum(base,c.water_level-3),base)
     wet |= cut
     preserve=(base>c.relief*1.05)|(np.hypot(*np.gradient(base,s/(n-1)))>.19)
+    preserve=reserve_mask(preserve)
     if c.mask:
         preserve |= np.array(Image.open(c.mask).convert('L').resize((n,n),Image.Resampling.NEAREST))>=128
     eligible=~(preserve|wet)

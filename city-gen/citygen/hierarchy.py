@@ -27,7 +27,7 @@ def alignment(s, y, turn=0, sign=1, radius=210):
 
 def highway(w):
     s=w.config.size_m
-    hard=w.reserve.union(w.open_space).buffer(52)
+    hard=w.reserve.buffer(52)
     options=[]
     for turn in (0,45,90):
         for sign in ([1] if not turn else [-1,1]):
