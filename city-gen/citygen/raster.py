@@ -22,9 +22,9 @@ def render(w,folder,n=1536):
     base=resize(w.base)
     def pixel(p):return (round(p[0]/m-.5),round(n-.5-p[1]/m))
     def blank():return Image.new('I',(n,n))
-    images={k:blank() for k in ['bent','vacant','express','plot','cell','park','forest','stadium','arena','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
+    images={k:blank() for k in ['skyway','sky_link','service','frontage','highway','bent','vacant','express','plot','cell','park','forest','stadium','arena','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
     pens={k:ImageDraw.Draw(v) for k,v in images.items()}
-    heights={k:np.zeros_like(z) for k in ['express','deck','upper_street','deck_ramp','metro_a','metro_b','tram','regional_train','sewer','support','building','upper_building','road','lot']}
+    heights={k:np.zeros_like(z) for k in ['skyway','sky_link','service','express','deck','upper_street','deck_ramp','metro_a','metro_b','tram','regional_train','sewer','support','building','upper_building','road','lot']}
     # Exact longitudinal projection per segment inside the width of each curve.
     def segment(k,p,q,width):
         x,y,h=p
@@ -87,6 +87,7 @@ def render(w,folder,n=1536):
             if k in heights:
                 for p,q in zip(pts,pts[1:]):segment(k,p,q,f['width']+2*m)
             if k=='road':
+                if f.get('road_class') in ('frontage','highway'):pens[f['road_class']].line(xy,1,width)
                 if f['width']>=15:pens['major'].line(xy,1,width)
                 if f['width']<5:pens['alley'].line(xy,1,width)
                 if f['oneway']:pens['oneway'].line(xy,1,width)
@@ -94,7 +95,7 @@ def render(w,folder,n=1536):
     masks={k:v>0 for k,v in arrays.items()}
     z[masks['protected']]=base[masks['protected']]
     masks['bridge']=masks['road']&masks['water']
-    for k in ('express','road','deck_ramp','tram','metro_a','metro_b','sewer','regional_train','upper_street'):
+    for k in ('skyway','sky_link','service','express','road','deck_ramp','tram','metro_a','metro_b','sewer','regional_train','upper_street'):
         # Fill individual line join pixels beyond the sampled segment stroke.
         gap=(heights[k]==0)&masks[k]
         if gap.any() and np.any(heights[k]):
@@ -135,10 +136,41 @@ def render(w,folder,n=1536):
     coat(area,'vacant','c2c7a4')
     coat(area,'building','c08a60')
     coat(area,'support','935740')
+    coat(area,'highway','182938')
+    coat(area,'frontage','76664a')
+    coat(area,'service','ffae53')
     image(area).save(root/'ground.png')
+    levels=root/'levels'
+    levels.mkdir(exist_ok=True)
+    def layer(name,items):
+        canvas=np.zeros((n,n,4),dtype='uint8')
+        for key,color in items:
+            selected=masks[key] if isinstance(key,str) else key
+            canvas[selected]=(*rgb(color),255)
+        Image.fromarray(canvas).save(levels/(name+'.png'))
+    image(area).save(levels/'ground.png')
+    for key,color in [('metro_a','f49b57'),('metro_b','af85ec'),('sewer','32be96'),
+                      ('tram','ffd45b'),('regional_train','fa567c'),('express','45c8fa'),
+                      ('deck_ramp','ed7139'),('sky_link','ff9757'),('service','ffae53')]:
+        layer(key,[(key,color)])
+    layer('highway',[('highway','183c5c'),('frontage','d29239')])
+    layer('podiums',[('support','9a5944'),('service','ffae53')])
+    layer('skyway',[('skyway','ba4a81'),('sky_link','ed7139')])
+    for f in w.select():
+        if f['kind']!='deck':continue
+        footprint=Image.new('1',(n,n))
+        ImageDraw.Draw(footprint).polygon([pixel(p) for p in f['points']],1)
+        cut=np.asarray(footprint)
+        layer(f"site_{f['site']}_step_{f['step']}",[(cut,'137777')]+
+              [(cut&masks[key],col) for key,col in [('lot','61c9b7'),('upper_building','b9edcd'),('upper_street','ffdd8b')]])
+    layer('terraces',[('deck','137777'),('lot','61c9b7'),('upper_building','b9edcd'),('upper_street','ffdd8b')])
+    layer('buildings',[('building','bb885d')])
+    layer('upper_buildings',[('upper_building','72c9b4')])
     overlay=area.copy()
     overlay*=1-.38*nd.gaussian_filter(nd.shift(masks['deck'].astype('f'),(10,6)),4)[:,:,None]
     for k,c in [('deck','0b696d'),('lot','61c9b7'),('upper_building','b9edcd'),('upper_street','ffdd8b'),('deck_ramp','ed7139')]:coat(overlay,k,c)
+    coat(overlay,'skyway','ba4a81')
+    coat(overlay,'sky_link','ea7040')
     overall=image(overlay)
     pen=ImageDraw.Draw(overall)
     for f in w.select():

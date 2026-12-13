@@ -16,7 +16,7 @@ def mesh(name,pts,faces,k):
     obj=bpy.data.objects.new(name,data)
     link(obj,k)
     return obj
-colors.update(support='aa694a',express='2da9d0',riser='116067',deck='188383',water='266891',terrain='aeb9a4',upper_street='ffcd78')
+colors.update(service='ffae53',sky_link='ea7040',skyway='ba4a81',support='aa694a',express='2da9d0',riser='116067',deck='188383',water='266891',terrain='aeb9a4',upper_street='ffcd78')
 for f in json.load(open(args[0])):
     k=f['kind']
     name=f['id']
@@ -57,14 +57,14 @@ for f in json.load(open(args[0])):
         data=bpy.data.curves.new(name,'CURVE')
         data.dimensions='3D'
         data.bevel_depth=f['width']/2 if k in ('support','bent') else min(1.3,f['width']/2)
-        if k in ('road','deck_ramp','upper_street','express'):
+        if k in ('road','deck_ramp','upper_street','express','skyway','sky_link','service'):
             ribbon=[]
             for j,p in enumerate(pts):
                 d=Vector(pts[min(j+1,n-1)])-Vector(pts[max(j-1,0)])
                 side=Vector((d.y,-d.x,0)).normalized()*f['width']/2
                 ribbon.extend([Vector(p)-side,Vector(p)+side])
             strip=mesh(name+'/surface',ribbon,[(i,i+1,i+3,i+2) for i in range(0,2*n-2,2)],k)
-            if k in ('deck_ramp','express'):
+            if k in ('deck_ramp','express','sky_link','skyway'):
                 strip.modifiers.new('Deck beam','SOLIDIFY').thickness=1
             data.bevel_depth=.1
         data.bevel_resolution=0

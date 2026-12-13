@@ -1,0 +1,75 @@
+"""Highway access, shared elevated trunk and podium loading streets."""
+import math
+import numpy as np
+from shapely import LineString, Polygon, Point, union_all
+
+
+def connect(w, spine):
+    roads=[f for f in w.select() if f['kind']=='road' and not f['oneway']]
+    nodes=sorted({p for f in roads for p in (f['points'][0],f['points'][-1])})
+    highway=sorted({p for f in roads if f['road_class']=='highway' for p in (f['points'][0],f['points'][-1])})
+    if not highway:
+        raise ValueError('No usable highway connections')
+    decks=[f for f in w.select() if f['kind']=='deck' and not f['step']]
+    # The elevated alignment follows the surface highway between actual junctions.
+    length=spine.length
+    ends=[min(highway,key=lambda p:abs(p[0]-x)) for x in (0,w.config.size_m)]
+    datum=max([w.z(*p[:2]) for p in highway]+[f['elevation']-8 for f in decks])+11
+    trunk=[]
+    for t in np.linspace(0,1,161):
+        x,y=spine.interpolate(t,normalized=True).coords[0]
+        a=ends[int(t>.5)]
+        u=min(1,min(t,1-t)*length/520)
+        h=a[2]+(datum-a[2])*u*u*(3-2*u)
+        trunk.append((x,y,h))
+    trunk[0],trunk[-1]=ends
+    for i in range(0,160,5):
+        w.add(f'sky:{i}','skyway',trunk[i:i+6],'drive',14,host='highway')
+    for f in decks:
+        i=f['site']
+        x,y=f['center']
+        co,si=math.cos(f['angle']),math.sin(f['angle'])
+        def xy(u,v):
+            return x+co*u-si*v,y+si*u+co*v
+        def ground(u,v):
+            q=xy(u,v)
+            return (*q,w.z(*q))
+        L=f['half_length']
+        wings=[g for g in w.select() if g['kind']=='support' and g['site']==i]
+        footprint=union_all([Polygon(g['points']) for g in wings])
+        # Choose the transverse offset giving the longest sheltered loading street.
+        def axis(v):return LineString([xy(-L,v),xy(L,v)])
+        v=max(np.linspace(-.75*f['half_width'],-.32*f['half_width'],12),
+              key=lambda d:axis(d).intersection(footprint).length)
+        corridor=axis(v).buffer(5,cap_style='flat')
+        for g in wings:
+            shape=Polygon(g['points'])
+            if not shape.intersects(corridor):continue
+            g['passage_height']=max(w.z(*p) for p in axis(v).segmentize(8).coords)+5.5
+            g['passage']=list(corridor.exterior.coords)
+        hub=w.entities[f'upper:{i}:1']['points'][1]
+        for sign in (-1,1):
+            end=ground(sign*L,v)
+            outer=[p for p in nodes if ((p[0]-end[0])*co+(p[1]-end[1])*si)*sign>5]
+            tip=min(outer,key=lambda p:math.dist(p,end))
+            path=[ground(u,v) for u in np.linspace(0,sign*L,23)]+[tip]
+            w.add(f'service:{i}:{sign}','service',path,'drive',7,site=i)
+        base=ground(0,v)
+        w.add(f'freight:{i}','vehicle_lift',[base,(*base[:2],hub[2]),hub],'drive',5,site=i)
+        # Join a deck end to the elevated trunk with a tangent merge.
+        choices=[]
+        for sign in (-1,1):
+            p=w.entities[f'upper:{i}:{sign}']['points'][0]
+            for j in range(30,135,5):
+                q=trunk[j]
+                d=math.dist(p[:2],q[:2])
+                if (q[0]-p[0])*sign<80 or d<18*abs(p[2]-q[2]):continue
+                a,b=np.array(p),np.array(q)
+                c=a+sign*d*.34*np.array([co,si,0])
+                tangent=np.subtract(trunk[j+1],trunk[j-1])
+                e=b-sign*d*.33*tangent/np.linalg.norm(tangent)
+                pts=[(1-t)**3*a+3*t*(1-t)**2*c+3*t*t*(1-t)*e+t**3*b for t in np.linspace(0,1,51)]
+                if any(LineString(pts).distance(Polygon(g['points']))<9 for g in decks if g['site']!=i):continue
+                choices.append((d,pts))
+        if choices:
+            w.add(f'branch:{i}','sky_link',min(choices,key=lambda a:a[0])[1],'drive',9,site=i)

@@ -42,7 +42,10 @@ def plan(w):
     # Through boulevard and an orbital bypass tangent to the east.
     spine=LineString([(s*t/140,s*(.43+.082*math.sin(t/140*5.1-.4)+.115*t/140)) for t in range(141)])
     bypass=LineString([(s*(.81+.088*math.sin(t/140*math.pi)),s*t/140) for t in range(141)])
-    trunk=union_all([trunk,spine,bypass])
+    frontage=[spine.offset_curve(k) for k in (-38,38)]
+    ties=[LineString([g.interpolate(t,normalized=True) for g in frontage]).segmentize(10)
+          for t in (.32,.56,.76)]
+    trunk=union_all([trunk,spine,bypass,*frontage,*ties])
     avoid=w.sensitive.buffer(18)
     dry=trunk.difference(w.reserve.buffer(17))
     major=[]
@@ -109,28 +112,31 @@ def plan(w):
         mid=line.interpolate(.5,normalized=True)
         width=types[tree.nearest(mid)]
         if min(mid.distance(spine),mid.distance(bypass))<.03:width=24
-        records.append((a,b,line,width))
+        role='highway' if mid.distance(spine)<.03 else 'frontage' if min(mid.distance(g) for g in frontage)<.03 else 'street'
+        records.append((a,b,line,10 if role=='frontage' else width,role))
     main=max(nx.connected_components(graph),key=len)
     roads=[]
     piersafe=[]
-    for i,(a,b,line,width) in enumerate(records):
+    for i,(a,b,line,width,role) in enumerate(records):
         if a not in main:continue
         one=width==7 and rng.random()<.45
         pts=list(segmentize(line,16).coords)
         bridge=line.intersects(w.water)
         if line.distance(w.water)<100:
             pts=[(x,y,max(w.z(x,y),c.water_level+5-.085*Point(x,y).distance(w.water))) for x,y in pts]
-        w.add(f'road:{i}','road',pts,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=bridge)
+        w.add(f'road:{i}','road',pts,'walk drive',width,oneway=one,lanes=1 if width<8 else 2,surface=0,bridge=bridge,road_class=role)
         roads.append(line)
         piersafe.append(line.buffer(width/2+4,quad_segs=3))
-    transit(w,None,None)
+    transit(w,spine,None)
     forbidden=union_all([avoid,*piersafe]+[LineString([p[:2] for p in f['points']]).buffer(8) for f in w.select() if f['kind']=='regional_train'])
-    platforms(w,mesh,forbidden)
+    platforms(w,mesh,forbidden,spine)
+    from .corridor import connect
+    connect(w,spine)
     reserved=[]
     for f in w.select():
         if f['kind']=='deck':
             reserved.append(Polygon(f['points']).buffer(3))
-        elif f['kind'] in ('deck_ramp','express','regional_train'):
+        elif f['kind'] in ('deck_ramp','express','regional_train','sky_link','service'):
             reserved.append(LineString(f['points']).buffer(9))
     viaducts(w,union_all([avoid,*piersafe]+[Polygon(f['points']) for f in w.select() if f['kind']=='deck']))
     obstructions=union_all(reserved)

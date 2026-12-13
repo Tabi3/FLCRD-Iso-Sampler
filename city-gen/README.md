@@ -14,12 +14,21 @@ Python 3.11 or 3.12, Shapely with GEOS 3.12 or newer, and Blender 4.3 for the op
     python demo.py --out sample --seed 42 --layout hybrid --pixels 1536
     python test_city.py
     python sheets.py sample
+    python layers.py sample
     python oblique.py sample
     python compare.py
     python region.py
     python stress.py
 
 The regression test checks the seed 42 default. The report scripts use the first accepted site. The section samples the raster across its rail axis. The oblique view draws local volumes from the same world, with a vertically exaggerated rail profile below. The buildings and rail passage are schematic.
+
+## Highway and level exports
+
+![City level overview](docs/layers.webp)
+
+The main highway guides the skyway, parallel frontage streets, metro alignments and the selection of terrace sites. Each accepted site needs two distinct ramp approaches. Sky links use the available space between a deck end and the elevated trunk. The additional delivery street runs from one ground road to another beneath a supporting wing. A freight lift connects the delivery route to the deck. In the Blender export, the affected podiums are split into lower walls and upper floors above the opening. These links are planning geometry. The model does not simulate freight lift operations, lane changes or merge conflicts.
+
+Running demo.py creates aligned level PNGs in `sample/levels/`. Use ground.png as the base and composite relevant transparent overlays without resizing. The site files isolate individual deck steps. The skyway, podium and terrace composites include their respective branches, delivery streets and upper lots. The service, sky_link and deck_ramp files can also be viewed in isolation. Rail routes and sewers have independent overlays. Transport PNGs represent systems that may change altitude along their length. Use the matching height arrays to recover the elevation. The main support mask still represents the full structural footprint above the passages.
 
 ## Building-supported districts
 

@@ -10,7 +10,8 @@ a=np.load('sample/layers.npz')
 def mask(k):return np.array(Image.open(f'sample/{k}_mask.png'))>0
 tests=w.validate()
 assert not tests['errors'] and tests['walk_components']==1
-assert len(json.load(open('sample/scene.json')))==len(w.entities)+1
+scene=json.load(open('sample/scene.json'))
+assert {f['id'] for f in scene}.issuperset(w.entities)
 for k in ('road','water','protected','building','deck_ramp','regional_train','express'):
     assert not (mask(k)&mask('support')).any(),k
 for k in ('lot','building','upper_building'):
@@ -74,3 +75,19 @@ for x in (3,4):w.generate_tile(x,4)
 for x in (4,3):b.generate_tile(x,4)
 assert w.entities==b.entities
 print(json.dumps(tests,indent=2))
+
+# Independent delivery access remains usable even with external deck ramps shut.
+drive=w.graph('drive')
+for u,v,key in list(drive.edges(keys=True)):
+    if w.entities[key]['kind'] in ('deck_ramp','sky_link'):
+        drive.remove_edge(u,v,key)
+for i in sites:
+    hub=tuple(w.entities[f'upper:{i}:1']['points'][1])
+    assert f'branch:{i}' in w.entities
+    assert len([f for f in w.select() if f['kind']=='deck_ramp' and f['surface']==i])==2
+    assert any(f.get('site')==i and 'passage' in f for f in w.select())
+    for side in [-1,1]:
+        start=tuple(w.entities[f'service:{i}:{side}']['points'][-1])
+        assert nx.has_path(drive,start,hub) and nx.has_path(drive,hub,start)
+for path in ('ground','skyway','service','metro_a','metro_b','express','site_1_step_0','site_1_step_1'):
+    assert Image.open(f'sample/levels/{path}.png').size==a['terrain'].shape

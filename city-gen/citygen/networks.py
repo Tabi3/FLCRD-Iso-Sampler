@@ -9,7 +9,12 @@ def transit(w,grid,n):
     for i,p in enumerate(sorted(main)):
         if len(graph[p])>=3:w.add(f'node:{i}','junction',[p],arms=len(graph[p]))
     for i in range(2 if w.config.underground_levels else 0):
-        def rail(t):return (s*(.5+.32*math.cos(t)),s*(.38+i*.24+.22*math.sin(t)),-w.config.relief-24-i*10)
+        def rail(t):
+            # Follow the main corridor through the center, diverging into
+            # independent northern and southern catchments at the outer arcs.
+            x=s*(.5+.32*math.cos(t))
+            y=grid.interpolate(x/grid.bounds[2],normalized=True).y
+            return (x,y+s*((i-.5)*.23+.22*math.sin(t)),-w.config.relief-24-i*10)
         for j in range(12):
             pts=[rail(math.tau*(j+t/10)/12) for t in range(11)]
             w.add(f'metro:{i}:{j}','metro',pts,'train',6)
@@ -90,7 +95,7 @@ def viaducts(w, forbidden):
     from shapely import LineString, Point
     import numpy as np
 
-    routes=[f for f in w.select() if f['kind'] in ('express','deck_ramp','regional_train')]
+    routes=[f for f in w.select() if f['kind'] in ('express','deck_ramp','regional_train','skyway','sky_link')]
     for route in routes:
         line=LineString(route['points'])
         distance=0

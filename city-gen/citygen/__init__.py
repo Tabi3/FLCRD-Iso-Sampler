@@ -124,6 +124,16 @@ class World:
                 idx={tuple(p[:2]):i for i,p in enumerate(points)}
                 mesh=constrained_delaunay_triangles(Polygon(coords,holes))
                 f=dict(f,points=points,faces=[[idx[tuple(p[:2])] for p in list(t.exterior.coords)[:3]] for t in mesh.geoms])
+            if 'passage' in f:
+                # Leave a clear loading tunnel in the lower storeys only.
+                g=Polygon([v[:2] for v in f['points']]).difference(Polygon(f['passage']))
+                h=f['passage_height']
+                base=f['points'][0][2]
+                for i,foot in enumerate(getattr(g,'geoms',[g])):
+                    if foot.area>.01:
+                        data.append(dict(f,id=f"{f['id']}/foot{i}",
+                                         points=[(x,y,base) for x,y in list(foot.exterior.coords)[:-1]],height=h-base))
+                f=dict(f,points=[(x,y,h) for x,y,_ in f['points']],height=f['roof']-h)
             data.append(f)
         if bounds is None:
             n=200

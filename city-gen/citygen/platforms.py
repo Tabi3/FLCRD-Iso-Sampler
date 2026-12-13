@@ -19,7 +19,7 @@ def components(shape):
             yield from components(g)
 
 
-def platforms(w, mesh, forbidden):
+def platforms(w, mesh, forbidden, spine):
     c=w.config
     if c.max_city_levels<2 or not c.sites or not c.deck_scale:
         return
@@ -38,6 +38,7 @@ def platforms(w, mesh, forbidden):
             d=core_distance(c,x,y)
             variation=np.std([w.z(x+i,y+k) for i in (-120,0,120) for k in (-90,0,90)])
             weight=math.exp(-c.core_falloff*d)/(1+variation*.24)
+            weight*=math.exp(-spine.distance(p)/170)
             candidates.append((rng.expovariate(weight),j,x,y))
     for _,j,x,y in sorted(candidates):
         if len(sites)>=c.sites:
@@ -56,6 +57,7 @@ def platforms(w, mesh, forbidden):
         deck=rect(-L,-W,L,W)
         if not Polygon([(0,0),(0,c.size_m),(c.size_m,c.size_m),(c.size_m,0)]).contains(deck.buffer(40)):
             continue
+        if deck.distance(spine)<25 or deck.distance(spine)>c.size_m*.23:continue
         if deck.intersects(w.sensitive.buffer(15)) or deck.intersection(w.forest).area>.08*deck.area:
             continue
         if any(deck.distance(g)<40 for g in used):
@@ -120,7 +122,7 @@ def platforms(w, mesh, forbidden):
                     continue
                 approaches.append((pts,path))
                 break
-        if not approaches:
+        if len(approaches)<2:
             continue
         i=len(sites)+1
         sites.append((x,y))
@@ -138,7 +140,7 @@ def platforms(w, mesh, forbidden):
                  surface=i,height=rise)
         for k,(pts,path) in enumerate(approaches):
             used.append(path)
-            w.add(f'ramp:{i}:{k}','deck_ramp',pts if k else pts[::-1],'drive',8,surface=i,oneway=len(approaches)==2)
+            w.add(f'ramp:{i}:{k}','deck_ramp',pts if k else pts[::-1],'drive',8,surface=i,oneway=False)
         for side in [-1,1]:
             w.add(f'upper:{i}:{side}','upper_street',[top(side*L,lane),top(0,lane)],'drive walk',12,surface=i)
         if rise:
