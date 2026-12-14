@@ -31,7 +31,11 @@ class WorldConfig:
     fringe_lot_scale:float=2.4
     earthworks:float=5
     deck_scale:float=1.0
-    sites:int=3
+    sites:int=6
+    deck_variation:float=16
+    canals:int=1
+    canal_width:float=32
+    platform_cells:int=0
     mask:str=""
     reserve_blend:float=.35
     water_level:float=-9.0

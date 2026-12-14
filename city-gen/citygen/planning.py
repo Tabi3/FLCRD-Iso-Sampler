@@ -200,3 +200,5 @@ def plan(w):
                 kind=venues.pop(0) if venues and p.area>(27000 if len(venues)>1 else 13500) else 'park'
                 polygon(w,f'{kind}:{i}:{count}',kind,p)
             else:split(p,d)
+    from .metro import metro
+    metro(w)

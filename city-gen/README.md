@@ -1,10 +1,54 @@
 # City Atlas
 
+[Stage 1 geography](GEOGRAPHY.md) generates the coastal region, nested detail window and traversal graphs independently of city construction.
+
+[Stage 2 regional planning](REGIONAL.md) places settlements and tests conceptual transport corridors against a radial network on the same geography.
+
+[Stage 3 infrastructure](INFRASTRUCTURE.md) converts a regional plan into graded 3D routes, interchange links, canal excavations and a new drainage surface.
+
+[Stage 4 districts](DISTRICTS.md) fits arterial cells, subdivides street-facing plots, then builds stepped terrain, vertical links and a connected mobility graph.
+
+[Optional graph search](DISTRICTS.md#graph-search) compares destination-led streets with the hybrid layout on shared geography. Run `python district_demo.py --seed 7 --layout graph --compare --out network7`.
+
+[Stage 5 local streets](LOCAL.md) fits pedestrian alleys and delivery streets into the graded plots. Run `python local_demo.py stage4 --out stage5`.
+
+[Stage 6 elevated platforms](PODIUM.md) adds supported decks, stairs, service and cycle ramps, citywide passive routes and station access maps with lifts offline. Run `python podium_demo.py stage4 stage5 --out stage6`.
+
 Generate multilayer streets, elevated districts, terrain, transit and raster layers from a seed. Run the commands below from the `city-gen` directory. The generated maps, SQLite database and Blender scene are reproducible locally.
 
 ![Station district with terraces and rail profile](docs/oblique.webp)
 
 [Ground plan, support footprints and section](docs/atlas.webp)
+
+## Seed 7 • Cell platforms and railways
+
+![Rail and terrain](docs/cell_rail_terrain.webp)
+
+    python demo.py --seed 7 --platform-cells 2 --out city7
+    python vertical_view.py city7
+    python terrain_rail.py city7
+    python layers.py city7
+    python sheets.py city7
+    python oblique.py city7
+    python test_platform_cells.py city7
+
+Use `--platform-cells 1` for single cells or `2` to prioritize connected pairs in the same district, falling back to single cells. Zero retains the original terrace generator. Cell platforms follow the union of their source cells with a 26 m perimeter setback for streets. One flat roof replaces the stepped terraces in this mode. Ground streets and the graded terrain remain below. Cell roofs use the local median ground height plus a seeded offset. The default base is 20 m. Use `--deck-variation 16` for staggered low, medium and high sites or zero for a uniform offset. Offsets are clamped to 16–42 m. The deck's `source_cells` and each cell's `platform` and `platform_z` identify the elevated surface. Candidate sites need interior space, bearing area and two ramp approaches. Some seeds may have fewer qualifying sites.
+
+![Station and express profile](docs/cell_oblique.webp)
+
+Metro planning runs after parcels and station buildings are placed. Two open lines search directional corridors for street nodes near occupied plots and existing stations. They meet near the core at different depths with a walking transfer. A southeast branch is optional. Stops have tangent approaches and curved segments between them. The map shows transfers as double rings. These are planning curves with no train operations or minimum curve radius simulation. Express rail depends on an accepted station platform. Regional rail depends on an available corridor.
+
+The rail report also writes aligned `levels/base_relief.png` and `levels/terrain_relief.png` with 5 m contours. Use `layers.npz` for numeric sampling.
+
+## Vertical connections and waterways
+
+![Elevated links and channels](docs/vertical.webp)
+
+The site cap defaults to six. The planner tries both orientations of a cell and varies the separation of site centers. Direct elevated links use shortest paths on the primary road network between rooftop street ends. Each span stores its source and destination site and the supporting road IDs in `hosts`. Smoothing rounds turns and the profile can rise above existing crossings. Routes with insufficient clearance or approach distance can be skipped. This is a geometric screen, not a complete collision or structural analysis.
+
+Seeded valleys and depressions establish natural water. Before street planning, `--canals 1` searches for a low-cost channel between the river and the southern edge. Two requests a second outlet in the north. Zero preserves only natural water. The default `--canal-width 32` is in metres. Banks and beds are cut into the terrain before grading. Protected land can prevent channel construction. Water uses a common level without a flow simulation. The aligned overlays include `natural_water.png`, `canal.png` and `span.png`.
+
+Scene JSON export is disabled by default. The optional importer requires running the generator with `--export-scene`.
 
 ## Rebuild
 

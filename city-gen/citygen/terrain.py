@@ -44,6 +44,44 @@ def reserve_shape(g,blend):
     return Polygon(expanded.exterior)
 
 
+def channels(c,ground,river_x,wet,preserve,rng):
+    """Rank river-to-edge cuts by earthwork before grading or road fitting."""
+    n=len(ground)
+    spacing=c.size_m/(n-1)
+    if c.canals not in (0,1,2) or not 16<=c.canal_width<=90:
+        raise ValueError('Use 0–2 canals and a width of 16–90 m')
+    mask=np.zeros_like(wet)
+    for side in range(c.canals):
+        options=[]
+        for _ in range(22):
+            y=rng.uniform(.20,.34)
+            if side:y=1-y
+            x=rng.uniform(.36,.58)
+            row=round((1-y)*(n-1))
+            sign=1 if side else -1
+            # Straight reaches with two diagonal bends and a flared junction.
+            path=[(river_x[row],y),(x-.09,y),(x,y+sign*.09),(x,side)]
+            samples=LineString(path).segmentize(.5/n)
+            a,b=np.rint(np.asarray(samples.coords)*(n-1)).astype(int).T
+            axis=np.zeros_like(wet)
+            axis[n-1-b,a]=True
+            cost=np.maximum(0,ground[axis]-c.water_level+3)
+            score=cost.mean()+.25*cost.max()+18*wet[axis].mean()+rng.uniform(0,2)
+            options.append((score,axis))
+        for _,axis in sorted(options,key=lambda t:t[0]):
+            distance=nd.distance_transform_edt(~axis)*spacing
+            edge=distance-c.canal_width/2
+            if np.any(preserve & (edge<30)):continue
+            cut=edge<=0
+            mask|=cut
+            # Lower the bed and grade a narrow apron above the waterline.
+            bank=c.water_level+1+np.maximum(edge,0)*1.5
+            ground[:]=np.where(cut,np.minimum(ground,c.water_level-3),
+                              np.where(edge<25,np.minimum(ground,bank),ground))
+            break
+    return mask
+
+
 def prepare(w):
     c=w.config
     s=c.size_m
@@ -56,18 +94,28 @@ def prepare(w):
     a=noise(5)+.38*noise(10)+.13*noise(21)+.045*noise(42)
     def hill(x0,y0,h,b):
         return np.exp(-((x-x0)/h)**2-((y-y0)/b)**2)
-    base=c.relief*(.36*a+.38+1.35*hill(.91,.93,.14,.16)-1.38*hill(.09,.77,.15,.14)-.89*hill(.02,.1,.14,.17))
-    center=.18+.037*np.sin(7*y+.6)+.012*np.cos(16*y)
+    hydro=np.random.default_rng([c.seed,907])
+    channel=hydro.uniform(.14,.26)
+    center=channel+hydro.uniform(.025,.066)*np.sin(hydro.uniform(5,10)*y+hydro.uniform(0,6))
+    center+=.014*np.cos(hydro.uniform(12,21)*y+hydro.uniform(0,6))
+    base=c.relief*(.36*a+.38+1.35*hill(.91,.93,.14,.16))
+    for lo,hi in ((.64,.91),(.05,.27)):
+        base-=c.relief*hydro.uniform(.85,1.55)*hill(hydro.uniform(.04,.23),hydro.uniform(lo,hi),
+                                                    hydro.uniform(.09,.18),hydro.uniform(.09,.2))
     river=np.abs(x-center)
     base-=c.relief*.45*np.exp(-(river/.031)**2)
     wet=base<c.water_level
-    cut=river<.008
+    cut=river<hydro.uniform(.006,.012)*(1+.22*np.sin(23*y))
     ground=np.where(cut,np.minimum(base,c.water_level-3),base)
     wet |= cut
     preserve=(base>c.relief*1.05)|(np.hypot(*np.gradient(base,s/(n-1)))>.19)
     preserve=reserve_mask(preserve)
     if c.mask:
         preserve |= np.array(Image.open(c.mask).convert('L').resize((n,n),Image.Resampling.NEAREST))>=128
+    w.natural_water=outlines(wet,s)
+    canal=channels(c,ground,center[:,0],wet,preserve,hydro)
+    w.canal=outlines(canal,s)
+    wet |= canal
     eligible=~(preserve|wet)
     fade=np.minimum(1,nd.distance_transform_edt(eligible)/12)
     weights=np.zeros_like(base)

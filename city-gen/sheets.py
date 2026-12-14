@@ -23,7 +23,7 @@ def legend(x,y,items):
         ink.rounded_rectangle((x,y,x+20,y+20),4,fill='#'+col)
         text(x+31,y,title,20)
         x+=int(font(20).getlength(title))+65
-text(66,48,'Terraced city districts',54,b=True)
+text(66,48,'Elevated city districts',54,b=True)
 text(1734,69,f'{s/1000:g} × {s/1000:g} km    /    {info["deck_percent"]:.1f}% deck coverage',26,'#99d9cd',anchor='rt')
 sites=[f for f in w.select() if f['kind']=='deck' and f['step']==0]
 if not sites:raise SystemExit('No decks available for the section')
@@ -50,7 +50,7 @@ for f in w.select():
         a,b,_=f['points'][0]
         pen.text((a*1000/s,1000-b*1000/s),f['name'],font=font(20,True),anchor='mm',stroke_width=3,stroke_fill='#182e38',fill='white')
 fig.paste(overview,(65,146))
-q=round(3*site['half_length']/m)
+q=round(3*max(site['half_length'],site['half_width'])/m)
 xc,yc=sample(0,0)
 crop=xc-q//2,yc-q//2,xc-q//2+q,yc-q//2+q
 text(1115,151,'01    /    Below the station deck',29,b=True)

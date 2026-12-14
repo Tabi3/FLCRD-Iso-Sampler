@@ -8,19 +8,6 @@ def transit(w,grid,n):
     def near(x,y):return min(main,key=lambda p:math.dist(p[:2],(x,y)))
     for i,p in enumerate(sorted(main)):
         if len(graph[p])>=3:w.add(f'node:{i}','junction',[p],arms=len(graph[p]))
-    for i in range(2 if w.config.underground_levels else 0):
-        def rail(t):
-            # Follow the main corridor through the center, diverging into
-            # independent northern and southern catchments at the outer arcs.
-            x=s*(.5+.32*math.cos(t))
-            y=grid.interpolate(x/grid.bounds[2],normalized=True).y
-            return (x,y+s*((i-.5)*.23+.22*math.sin(t)),-w.config.relief-24-i*10)
-        for j in range(12):
-            pts=[rail(math.tau*(j+t/10)/12) for t in range(11)]
-            w.add(f'metro:{i}:{j}','metro',pts,'train',6)
-            a=pts[0]
-            w.add(f'station:{i}:{j}','station',[a],width=10)
-            w.add(f'link:{i}:{j}','station_access',[near(*a[:2]),a],'walk',2)
     # Shift the whole regional corridor inland until the track clears reserves.
     from shapely import LineString
     def track(t,offset):
@@ -64,7 +51,7 @@ def transit(w,grid,n):
             w.add(f'pipe:{j}','feeder',[(q[0],q[1]-80,q[2]+1),q],width=.6)
 
 
-def cross_city_train(w,xy,ends,half,z,site):
+def cross_city_train(w,xy,ends,halves,z,site):
     """One continuous track, with a level station inside a reserved gallery."""
     import numpy as np
     from shapely import LineString
@@ -73,20 +60,22 @@ def cross_city_train(w,xy,ends,half,z,site):
         t=min(1,max(0,u))
         return t*t*(3-2*t)
     west,east=ends
+    left,right=halves
     # Prefer a viaduct over open water, with the tunnel portal on the dry side.
-    if LineString([xy(-west,0),xy(-half,0)]).intersection(w.water).length > LineString([xy(east,0),xy(half,0)]).intersection(w.water).length:
+    if LineString([xy(-west,0),xy(-left,0)]).intersection(w.water).length > LineString([xy(east,0),xy(right,0)]).intersection(w.water).length:
         original=xy
         xy=lambda u,v:original(-u,v)
         west,east=east,west
+        left,right=right,left
     # Match the local terrain at the at-grade stop, then climb to the gallery.
-    stop=-(west+half)/2
+    stop=-(west+left)/2
     ground=w.z(*xy(stop,0))
     buried=min(ground-14,w.z(*xy(-west,0))-10)
     spans=[(-west,stop-45,buried,ground,'tunnel'),
            (stop-45,stop,ground,ground,'surface'),(stop,stop+45,ground,ground,'surface'),
-           (stop+45,-half,ground,rail_z,'approach'),
-           (-half,0,rail_z,rail_z,'gallery'),(0,half,rail_z,rail_z,'gallery'),
-           (half,east,rail_z,max(rail_z,w.z(*xy(east,0))+14),'viaduct')]
+           (stop+45,-left,ground,rail_z,'approach'),
+           (-left,0,rail_z,rail_z,'gallery'),(0,right,rail_z,rail_z,'gallery'),
+           (right,east,rail_z,max(rail_z,w.z(*xy(east,0))+14),'viaduct')]
     path=[]
     for i,(a,b,h1,h2,kind) in enumerate(spans):
         pts=[(*xy(u,0),h1+(h2-h1)*ease((u-a)/(b-a))) for u in np.linspace(a,b,int((b-a)/8)+2)]

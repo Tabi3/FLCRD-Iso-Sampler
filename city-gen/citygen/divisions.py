@@ -95,6 +95,10 @@ def links(w,spine,routes,ports,exclusion):
     for p in ports:
         if p.distance(exclusion)>.03 or p.distance(w.water)>35:continue
         probe=LineString([(p.x-190,p.y),(p.x+190,p.y)])
+        if p.distance(w.canal)<35:
+            vertical=LineString([(p.x,p.y-190),(p.x,p.y+190)])
+            if vertical.intersection(exclusion).length<probe.intersection(exclusion).length:
+                probe=vertical
         for g in get_parts(probe.intersection(exclusion)):
             if g.geom_type!='LineString' or g.distance(p)>.02 or g.length>185:continue
             if not g.crosses(w.water) or g.distance(w.reserve)<18:continue

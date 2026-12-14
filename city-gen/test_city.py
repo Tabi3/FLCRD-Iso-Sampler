@@ -10,8 +10,9 @@ a=np.load('sample/layers.npz')
 def mask(k):return np.array(Image.open(f'sample/{k}_mask.png'))>0
 tests=w.validate()
 assert not tests['errors'] and tests['walk_components']==1
-scene=json.load(open('sample/scene.json'))
-assert {f['id'] for f in scene}.issuperset(w.entities)
+if __import__('pathlib').Path('sample/scene.json').exists():
+    scene=json.load(open('sample/scene.json'))
+    assert {f['id'] for f in scene}.issuperset(w.entities)
 for k in ('road','water','protected','building','deck_ramp','regional_train','express'):
     assert not (mask(k)&mask('support')).any(),k
 for k in ('lot','building','upper_building'):

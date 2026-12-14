@@ -28,7 +28,7 @@ def local(p):
     return ((x-cx)*co+(y-cy)*si,(y-cy)*co-(x-cx)*si,z)
 def xy(u,v):
     return cx+co*u-si*v,cy+si*u+co*v
-scale=3.65*min(1,165/site['half_length'])
+scale=3.65*min(1,165/site['half_length'],155/site['half_width'])
 def project(p):
     u,v,z=local(p)
     return (900+scale*(.8*u+.6*v),659+scale*(.31*u-.413*v-.9*(z-site['elevation']+12)))
@@ -86,7 +86,7 @@ def box(a,b,c,d,color):
     draw.rectangle((a*s,b*s,c*s,d*s),fill=color)
 box(0,0,W,113,'#112733')
 txt(50,27,'The station district',43,bold=True)
-txt(52,82,'01    /    Two flat terraces above an active street and rail corridor',19,'#adc7cc')
+txt(52,82,'01    /    Elevated district above an active street and rail corridor',19,'#adc7cc')
 txt(1740,38,'Building-supported decks',26,'#97e2cb',True,'rt')
 txt(1740,77,'Site 01     /     Orthographic study',19,'#adc7cc',False,'rt')
 box(0,981,W,H,'#112733')
@@ -113,6 +113,6 @@ if tracks:
         line([(px(p),py(p[2])) for p in pts],'#65e8fc',5)
     for j,title in [(0,'Tunnel'),(1,'At grade'),(4,'Inside podium'),(6,'Viaduct')]:
         x=px(tracks[j]['points'][len(tracks[j]['points'])//2])
-        txt(x,1156,title,21,align='mt')
+        txt(x,1136,title,21,align='mt')
     txt(55,1381,'Elevation sampled along the route    /    Cyan shows the track and green shows the land surface.',18,'#adc7cc')
 im.resize((W,H),Image.Resampling.LANCZOS).save(root/'oblique.png')

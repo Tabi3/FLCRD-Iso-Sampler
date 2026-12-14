@@ -22,7 +22,7 @@ def render(w,folder,n=1536):
     base=resize(w.base)
     def pixel(p):return (round(p[0]/m-.5),round(n-.5-p[1]/m))
     def blank():return Image.new('I',(n,n))
-    images={k:blank() for k in ['skyway','sky_link','service','frontage','highway','local_highway','boundary','local_skyway','bent','vacant','express','plot','cell','park','forest','stadium','arena','protected_bounds','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
+    images={k:blank() for k in ['canal','natural_water','span','skyway','sky_link','service','frontage','highway','local_highway','boundary','local_skyway','bent','vacant','express','plot','cell','park','forest','stadium','arena','protected_bounds','protected','water','deck','lot','support','lift','station','road','major','alley','oneway','bridge','upper_street','deck_ramp','tram','regional_train','metro_a','metro_b','sewer','shaft','building','upper_building']}
     pens={k:ImageDraw.Draw(v) for k,v in images.items()}
     heights={k:np.zeros_like(z) for k in ['skyway','sky_link','service','express','deck','upper_street','deck_ramp','metro_a','metro_b','tram','regional_train','sewer','support','building','upper_building','road','lot']}
     # Exact longitudinal projection per segment inside the width of each curve.
@@ -42,6 +42,11 @@ def render(w,folder,n=1536):
         heights[k][sl][match]=(h+dz*t)[match]
     cells={}
     sites={}
+    from shapely import get_parts
+    for name,shape in [('canal',w.canal),('natural_water',w.natural_water)]:
+        for poly in get_parts(shape):
+            pens[name].polygon([pixel(p) for p in poly.exterior.coords],1)
+            for hole in poly.interiors:pens[name].polygon([pixel(p) for p in hole.coords],0)
     for f in w.select():
         k=f['kind']
         pts=f['points']
@@ -86,6 +91,7 @@ def render(w,folder,n=1536):
             pens[k].line(xy,1,width,joint='curve')
             if k in heights:
                 for p,q in zip(pts,pts[1:]):segment(k,p,q,f['width']+2*m)
+            if k=='sky_link' and f.get('hosts'):pens['span'].line(xy,1,width)
             if k=='skyway' and f.get('host')=='local_highway':pens['local_skyway'].line(xy,1,width)
             if k=='road':
                 if f.get('road_class') in ('frontage','highway','local_highway','boundary'):pens[f['road_class']].line(xy,1,width)
@@ -157,6 +163,8 @@ def render(w,folder,n=1536):
         layer(key,[(key,color)])
     for key,color in [('local_highway','eb9254'),('boundary','4faaa2'),('local_skyway','885bdb')]:
         layer(key,[(key,color)])
+    for key,col in [('span','ffcf64'),('canal','3ad3ec'),('natural_water','367fad')]:
+        layer(key,[(key,col)])
     layer('protected_bounds',[('protected_bounds','8cc5a2'),('protected','327d5d')])
     layer('highway',[('highway','183c5c'),('frontage','d29239')])
     layer('podiums',[('support','9a5944'),('service','ffae53')])
